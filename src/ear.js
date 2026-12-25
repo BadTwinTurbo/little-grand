@@ -177,33 +177,33 @@ class Judge {
       const phantom = mono && mono.midi !== m && (lately(mono.midi) && !this.fresh(mono.midi, t) || h.peak(freqOf(mono.midi + h.tune / 100)) < .06 * h.max);
       if (size === 1 ? alone || (firm && (!mono || mono.conf < .88 || phantom) && settled) : alone || settled) hits.push(m);
     }
+    // Right letter, another octave (or the low overtones fooled the ear): accept it and say so.
+    let octave = 0; const steady = this.run && this.run.n >= (slow ? 2 : 4) && t - this.run.since > .1 && mono.conf > .9;
+    if (!hits.length && size === 1 && want.length && steady && mono.midi !== want[0] && (mono.midi - want[0]) % 12 === 0 && this.fresh(mono.midi, t) && h.present(mono.midi)) { hits.push(want[0]); octave = (mono.midi - want[0]) / 12; }
+    // The mic plainly shows the wanted note and it isn't left over from before: that is enough, strike or no strike.
+    if (!hits.length && size === 1 && want.length && steady && mono.midi === want[0] && t - this.run.since > .2) {
+      const lastAt = this.recent.length ? this.recent[this.recent.length - 1].at : -9;
+      if (!this.recent.some(r => r.m === want[0] && r.at > lastAt - .25) && this.run.since > lastAt) hits.push(want[0]);
+    }
     if (hits.length) {
       const rest = want.filter(m => !hits.includes(m)); // the same strike must not count for anything that comes next
       for (const [m, k] of this.marks) if (!rest.includes(m)) k.used = Math.max(k.used, t + .03);
       for (const m of hits) { this.held.delete(m); this.recent.push({ m, at: t }); }
     }
     this.recent = this.recent.filter(r => t - r.at < 6).slice(-12);
-    return { hits, wrong: hits.length ? null : this.stray(t, want) };
+    return { hits, octave, wrong: hits.length ? null : this.stray(t, want) };
   }
-  stray(t, want) { // a clearly struck note that isn't asked for
-    const h = this.h; if (t - this.wrongAt < .25) return null;
-    const kin = (a, b) => (a - b) % 12 === 0 || [19, 28, 31, 34].includes(a - b); // b's overtones include a
-    let best = null; const under = [];
-    for (let m = 36; m <= 88; m++) {
-      if (!this.fresh(m, t) || t - this.marks.get(m).strike < .1 || t - this.marks.get(m).strike > .32 || this.marks.get(m).top < .65 || !this.marks.get(m).rich || // hum is one or two bare tones, a piano note is many
-        !h.present(m)) continue;
-      if (under.some(u => kin(m, u))) continue; // only an overtone of a lower note
-      under.push(m);
-      if (this.recent.some(r => r.m === m && t - r.at < (r.bad ? .5 : .3))) continue; // the same press, already counted
-      if (want.some(w => kin(m, w) || kin(w, m)) || this.recent.some(r => t - r.at < 2.5 && r.m !== m && kin(m, r.m) && !(this.run && this.run.midi === m))) continue;
-      const single = this.run && this.run.midi === m && this.run.n >= (this.gap > .045 ? 2 : 4) && h.mono.conf > .88;
-      const f = freqOf(m + h.tune / 100), a = h.peak(f) / h.max;
-      if (!(single ? a > .15 : a > .35 && this.marks.get(m).top > STRIKE * 1.5)) continue;
-      // neighbours smear into each other: keep the one that jumped the most
-      if (!best || (single ? 9 : this.marks.get(m).top) > best.top) best = { m, single, top: single ? 9 : this.marks.get(m).top };
-    }
-    if (!best) return null;
-    this.wrongAt = t; for (let m = best.m - 2; m <= best.m + 2; m++) if (best.single || !want.includes(m)) this.use(m, t); // one strike, one note
-    this.recent.push({ m: best.m, at: t, bad: true }); return best.m;
+  // A wrong note is only ever the one note the mic label shows, held steadily and newly struck, and never the
+  // letter being asked for. Anything less certain is let go: a false alarm is worse than a missed slip.
+  stray(t, want) {
+    const h = this.h, r = this.run; if (!r || t - this.wrongAt < .25 || h.mono.conf < .9) return null;
+    if (r.n < (this.gap > .045 ? 2 : 4) || t - r.since < .1) return null;
+    const m = r.midi, kin = (a, b) => (a - b) % 12 === 0 || [19, 28, 31, 34].includes(a - b); // b's overtones include a
+    if (m < 36 || m > 88 || !this.fresh(m, t) || !this.marks.get(m).rich) return null;
+    if (want.some(w => (m - w) % 12 === 0) || this.recent.some(x => x.m === m && t - x.at < (x.bad ? .5 : .3))) return null;
+    if (this.recent.some(x => t - x.at < 2.5 && x.m < m && kin(m, x.m)) || !h.present(m) || h.peak(freqOf(m + h.tune / 100)) < .15 * h.max) return null;
+    this.wrongAt = t; const at = this.marks.get(m).strike + .1; // one strike, one note; but a quick correction after it still counts
+    for (let i = m - 2; i <= m + 2; i++) { const k = this.marks.get(i); if (k) k.used = Math.max(k.used, at); }
+    this.recent.push({ m, at: t, bad: true }); return m;
   }
 }

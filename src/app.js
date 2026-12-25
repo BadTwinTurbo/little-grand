@@ -114,7 +114,7 @@ function openPlayer(src, o) { // o: {hands, timed, title, tip, done(result), qui
 }
 function reset(from = 0) {
   Sound.hush(); P.evs = eventsFor(P.sc, P.hands); P.i = Math.max(0, P.evs.findIndex(e => e.beat >= from - 1e-6)); P.first = P.i;
-  P.pos = P.evs[P.i].beat; P.run = false; P.demo = false; P.over = false; P.wrong = 0; P.hits = 0; P.log = []; P.late = []; P.times = []; P.slips = new Set(); P.ringing = P.pos; P.state = new Map(); P.began = null; P.sched = [];
+  P.pos = P.evs[P.i].beat; P.run = false; P.demo = false; P.over = false; P.wrong = 0; P.hits = 0; P.log = []; P.late = []; P.times = []; P.slips = new Set(); P.ahead = null; P.unheard = 0; P.saw = -1; P.ringing = P.pos; P.state = new Map(); P.began = null; P.sched = [];
   if (Mic.judge) Mic.judge = new Judge(Mic.hear);
   controls();
   say(P.o.tip || (P.timed ? 'Press Start. You get one bar of clicks first.' : 'Press Start, then play the first note. The music waits for you.'));
@@ -126,7 +126,7 @@ function controls() {
   for (const k of ['names', 'fingers', 'guide']) $('#o' + k).setAttribute('aria-pressed', save[k]);
   $('#ratev').textContent = `${Math.round(P.src.bpm * P.rate)} beats a minute`;
 }
-function say(t, cls = '') { const e = $('#say'); if (e.textContent !== t) e.textContent = t; e.className = cls; }
+let sayT; function say(t, cls = '') { const e = $('#say'); clearTimeout(sayT); if (cls === 'bad') sayT = setTimeout(() => { if (P.run && !P.timed && need(P.evs[P.i]).length) say(`Next: ${need(P.evs[P.i]).map(n => n.nt.label).join(' and ')}`); }, 2500); if (e.textContent !== t) e.textContent = t; e.className = cls; }
 async function start() {
   if (P.run || P.demo) return pause();
   Sound.on(save.input === 'mic');
@@ -145,7 +145,21 @@ function listen() {
 }
 const stateOf = n => P.state.get(n) || '';
 const need = ev => ev ? ev.notes.filter(n => !stateOf(n.nt)) : [];
-function noteOn(m, via) {
+// The mic can miss a note. If the player has gone on and what they play fits the music further along, go with them,
+// rather than calling every right note wrong. One matching note is only a hint; two in a row settle it.
+function catchUp(m) {
+  const fits = i => P.evs[i] && P.evs[i].notes.some(n => n.midi === m);
+  const a = P.ahead;
+  if (a && a.i === P.i && fits(a.next)) {
+    for (let i = P.i; i <= a.next; i++) for (const n of P.evs[i].notes) if (!stateOf(n.nt)) { const heard = i > P.i + a.gap - 1; P.state.set(n.nt, heard ? 'hit' : 'miss'); if (heard) P.hits++; else P.unheard++; }
+    P.i = a.next + 1; P.ahead = null; P.keys.flash(m, 'good'); say('Caught up with you', 'good'); if (P.i >= P.evs.length) setTimeout(finish, 700);
+    return true;
+  }
+  P.ahead = null;
+  for (const gap of [1, 2]) if (fits(P.i + gap)) { P.ahead = { i: P.i, gap, m, next: P.i + gap + 1, heard: P.saw === P.i }; say(`Heard ${labelOf(m)}. Still listening for ${need(P.evs[P.i]).map(n => n.nt.label).join(' and ')}`); return P.i + gap + 1 < P.evs.length; }
+  return false;
+}
+function noteOn(m, via, octave = 0) {
   if (!P.on || P.demo) return;
   if (!P.run) return;
   if (P.timed) {
@@ -164,9 +178,15 @@ function noteOn(m, via) {
   const ev = P.evs[P.i]; if (!ev) return;
   const ns = ev.notes.filter(n => n.midi === m && !stateOf(n.nt));
   if (ns.length) {
-    ns.forEach(n => P.state.set(n.nt, P.slips.has(n) ? 'slip' : 'hit')); P.hits += ns.length; P.keys.flash(m, 'good');
-    if (!need(ev).length) { P.times[P.i] = performance.now() / 1000; P.i++; if (P.i % 8 === 0) say('Good, keep going', 'good'); if (P.i >= P.evs.length) setTimeout(finish, 700); }
+    // They came back to this note. If the mic never showed it before the other one, that was a real slip.
+    if (P.ahead?.i === P.i && !P.ahead.heard) { P.wrong++; slip(ev, P.ahead.m); }
+    P.ahead = null; ns.forEach(n => P.state.set(n.nt, P.slips.has(n) ? 'slip' : 'hit')); P.hits += ns.length; P.keys.flash(m, 'good');
+    if (!need(ev).length) { P.times[P.i] = performance.now() / 1000; P.i++; say(octave ? `Right letter. Try it ${Math.abs(octave) > 1 ? 'two octaves' : 'one octave'} ${octave < 0 ? 'higher' : 'lower'}` : `Yes, ${ev.notes.map(n => n.nt.label).join(' and ')}`, 'good'); if (P.i >= P.evs.length) setTimeout(finish, 700); }
   } else if (!ev.notes.some(n => n.midi === m)) {
+    // Already on the note after a repeated one? Then the repeat was played and not heard. Catch up instead of calling this wrong.
+    if (via === 'mic' && catchUp(m)) return;
+    const was = P.evs[P.i - 1], next = P.evs[P.i + 1], one = e => e && e.notes.length === 1 && e.notes[0].midi;
+    if (via === 'mic' && one(ev) && one(ev) === one(was) && one(next) === m) { noteOn(one(ev), 'mic'); return noteOn(m, 'mic'); }
     P.wrong++; P.keys.flash(m, 'bad', 420); slip(ev, m);
     const w = need(ev).sort((a, b) => a.midi - b.midi)[0];
     if (w) say(m === w.midi - 12 || m === w.midi + 12 ? `Right note, wrong place: play ${w.nt.label} one octave ${m < w.midi ? 'higher' : 'lower'}` : `That was ${labelOf(m)}. Look for ${w.nt.label}, ${m < w.midi ? 'to the right' : 'to the left'}`, 'bad');
@@ -234,8 +254,10 @@ function frame(ts) {
         const b = P.pos - .1 / P.spb, win = Math.min(.45, .3 / P.spb), near = P.evs.filter(e => Math.abs(e.beat - b) <= win && need(e).length).sort((x, y) => x.beat - y.beat)[0];
         want = near ? need(near).map(n => n.midi) : []; size = near ? near.notes.length : 1;
       } else { const ev = P.evs[P.i]; want = need(ev).map(n => n.midi); size = ev ? ev.notes.length : 1; }
+      const same = P.evs[P.i - 1]?.notes[0].midi === want[0]; // can't tell a repeat from the note before still ringing
+      if (!P.timed && want.length && (same || h.mono && h.mono.conf > .8 && want.some(w => (w - h.mono.midi) % 12 === 0))) P.saw = P.i;
       const r = Mic.judge.step(performance.now() / 1000, [...new Set(want)], size);
-      r.hits.forEach(x => noteOn(x, 'mic')); if (r.wrong && (P.timed || P.i < P.evs.length)) { noteOn(r.wrong, 'mic'); }
+      r.hits.forEach(x => noteOn(x, 'mic', r.octave)); if (r.wrong && (P.timed || P.i < P.evs.length)) { noteOn(r.wrong, 'mic'); }
     }
   }
   const ev = P.timed ? P.evs.find(e => e.beat > P.pos - .3 && need(e).length) : P.evs[P.i];
@@ -248,12 +270,13 @@ function frame(ts) {
 }
 function finish() {
   if (P.over || !P.on || !P.run) return; P.over = true; P.run = false; controls();
-  const total = P.evs.filter(e => e.beat >= P.began - 1e-6).reduce((n, e) => n + e.notes.length, 0), clean = total - P.slips.size, score = P.timed ? Math.max(0, P.hits - P.wrong * .5) / total : clean / total;
+  const total = P.evs.filter(e => e.beat >= P.began - 1e-6).reduce((n, e) => n + e.notes.length, 0), judged = Math.max(1, total - (P.timed ? 0 : P.unheard)), clean = judged - P.slips.size, score = P.timed ? Math.max(0, P.hits - P.wrong * .5) / total : clean / judged;
   const whole = P.first === 0 && P.began < 1e-6 + P.evs[0].beat, cut = P.timed ? [0, .5, .7, .85, .95] : [0, .6, .78, .9, .97], st = cut.filter(c => score >= c).length, tips = coach();
   P.o.done && whole && P.o.done(st, tips); persist();
   $('#rstars').innerHTML = stars(st);
   $('#rtitle').textContent = ['', 'You got through it', 'Getting there', 'Good work', 'Very good', 'Beautifully played'][st];
-  $('#rtext').textContent = P.timed ? `You caught ${P.hits} of ${total} notes at ${Math.round(P.src.bpm * P.rate)} beats a minute${P.wrong ? `, with ${P.wrong} wrong ${P.wrong === 1 ? 'note' : 'notes'}` : ''}.` : clean < total ? `${clean} of ${total} notes right first time. The ones you corrected are red on the music.` : save.input === 'mic' ? `All ${total} notes played, and no wrong ones heard.` : `All ${total} notes right first time.`;
+  $('#rtext').textContent = P.timed ? `You caught ${P.hits} of ${total} notes at ${Math.round(P.src.bpm * P.rate)} beats a minute${P.wrong ? `, with ${P.wrong} wrong ${P.wrong === 1 ? 'note' : 'notes'}` : ''}.` : clean < judged ? `${clean} of ${judged} notes right first time. The ones you corrected are red on the music.` : save.input === 'mic' ? `${P.unheard ? '' : 'All '}${judged} notes heard, and no wrong ones.` : `All ${total} notes right first time.`;
+  if (!P.timed && P.unheard) $('#rtext').textContent += ` ${P.unheard} more ${P.unheard === 1 ? 'note was' : 'notes were'} not heard clearly, so ${P.unheard === 1 ? 'it doesn’t' : 'they don’t'} count either way.`;
   if (!whole) $('#rtext').textContent += ' Play it from the very beginning to save your stars.';
   $('#rhead').textContent = tips.length ? 'What to work on' : 'Next step';
   $('#rtips').textContent = ''; for (const t of tips.length ? tips : [st < 5 ? 'Play it once more, a little slower, and aim for every note first time.' : !P.timed ? 'Now play it In time, with the tempo turned down to start.' : P.rate < 1 ? 'Clean and steady. Raise the tempo a little.' : save.guide ? 'Turn off Key hints and read it from the music alone.' : 'You have this one. Try something new.']) $('#rtips').append(el('li', '', t));
@@ -337,8 +360,10 @@ async function openDrill(kind) {
 // ---------- Tuning check ----------
 async function tuneUp() {
   save.input = 'mic'; Sound.on(true); if (!await micOn()) return; persist(); renderHome();
+  Mic.sample = null; $('#rec').textContent = 'Record a 20-second sample'; $('#rec').hidden = !INSTALLED;
   const d = $('#tune'), out = $('#tunetext'); out.textContent = 'Play the A above middle C and let it ring.'; d.showModal(); Mic.hear.tune = 0; const got = []; let seen = 0, top = -200; const begun = performance.now();
   const go = () => {
+    if ($('#rec').disabled || Mic.sample) return;
     if (!d.open || !Mic.on) { Mic.stop(); return; } Mic.feed(); const m = Mic.hear.mono;
     $('#tunelvl').style.transform = `scaleX(${Mic.level})`;
     top = Math.max(Mic.db, top - .05); if (seen++ % 15 === 0) $('#tunedb').textContent = `Loudest sound ${Math.round(top)} dB, quiet room ${Math.round(20 * Math.log10(Mic.hear.floor + 1e-7))} dB, listening ${Math.round(seen / Math.max(.1, (performance.now() - begun) / 1000))} times a second`;
@@ -347,6 +372,28 @@ async function tuneUp() {
     requestAnimationFrame(go);
   }; go();
 }
+
+// ---------- Recording a sample, to find out why notes are misheard ----------
+async function record() {
+  const b = $('#rec'), out = $('#tunetext');
+  if (Mic.sample) { // second tap: hand it over (iOS only allows sharing straight from a tap)
+    try { await navigator.share({ files: [Mic.sample] }); } catch (e) { if (e.name !== 'AbortError') out.textContent = 'This iPad would not share the recording.'; } return;
+  }
+  Mic.stop(); if (!await micOn()) return;
+  const rate = Mic.ctx.sampleRate, parts = [], node = Mic.ctx.createScriptProcessor(4096, 1, 1), secs = 20; b.disabled = true;
+  node.onaudioprocess = e => { parts.push(new Float32Array(e.inputBuffer.getChannelData(0))); };
+  Mic.src.connect(node); node.connect(Mic.ctx.destination);
+  for (let s = secs; s > 0; s--) { out.textContent = `Recording: ${s}. Play C D E F G slowly, then C four times.`; await new Promise(r => setTimeout(r, 1000)); if (!$('#tune').open) break; }
+  node.disconnect(); Mic.stop(); b.disabled = false; if (!$('#tune').open) return;
+  const n = parts.length * 4096, v = new DataView(new ArrayBuffer(44 + n * 2)), txt = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  let top = 1e-6; for (const p of parts) for (const x of p) top = Math.max(top, Math.abs(x));
+  txt(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); txt(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); txt(36, 'data'); v.setUint32(40, n * 2, true);
+  let o = 44; for (const p of parts) for (const x of p) { v.setInt16(o, x / top * 32000, true); o += 2; }
+  const f = new File([v], `piano-sample-peak-${Math.round(20 * Math.log10(top))}dB.wav`, { type: 'audio/wav' });
+  if (!navigator.canShare?.({ files: [f] })) { out.textContent = 'This browser can’t share the recording. Try from the installed app or Safari.'; return; }
+  Mic.sample = f; b.textContent = 'Share the recording'; out.textContent = 'Done. Tap Share the recording, then save it to Files. It stays on this iPad unless you send it.';
+}
+$('#rec').onclick = record;
 
 // ---------- Buttons ----------
 document.addEventListener('click', e => {
