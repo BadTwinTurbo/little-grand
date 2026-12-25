@@ -1,0 +1,295 @@
+// ---------- Saved progress ----------
+const $ = s => document.querySelector(s), el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+let save = { lessons: {}, songs: {}, days: {}, input: '', names: true, fingers: true, guide: true, tune: 0 };
+try { save = { ...save, ...JSON.parse(localStorage.getItem('little-grand') || '{}') }; } catch {}
+let cloud = null, cloudReady = false, cloudBusy = false, cloudDirty = false;
+const maxMerge = (a = {}, b = {}) => { const o = { ...a }; for (const k in b) o[k] = Math.max(o[k] || 0, +b[k] || 0); return o; };
+function persist() { try { localStorage.setItem('little-grand', JSON.stringify(save)); } catch {} cloudDirty = true; pushCloud(); }
+async function pushCloud() {
+  if (!cloudReady || cloudBusy || !cloudDirty) return;
+  cloudBusy = true; cloudDirty = false;
+  try { await cloud.set({ lessons: save.lessons, songs: save.songs, days: save.days }); } catch { cloudDirty = true; }
+  cloudBusy = false; if (cloudDirty) setTimeout(pushCloud, 15000);
+}
+async function openCloud() {
+  try {
+    const [db, user] = await Promise.all([window.claude?.use?.('db'), window.claude?.use?.('user')]);
+    if (!db || !user) return;
+    cloud = db.doc(`data/users/${await user.id()}/progress`);
+    const got = await cloud.get(); if (got.metadata?.fromCache) { setTimeout(openCloud, 15000); return; }
+    const d = got.exists ? got.data() : {};
+    for (const k of ['lessons', 'songs', 'days']) save[k] = maxMerge(d[k], save[k]);
+    cloudReady = true; persist(); renderHome();
+  } catch { setTimeout(openCloud, 30000); }
+}
+const LESSONS = COURSE.flatMap(u => u.lessons), songOf = id => SONGS.find(s => s.id === id);
+const nextLesson = () => LESSONS.find(l => !save.lessons[l.id]) || LESSONS[LESSONS.length - 1];
+function streak() { let n = 0; const d = new Date(); const key = () => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; if (!save.days[key()]) d.setDate(d.getDate() - 1); while (save.days[key()]) { n++; d.setDate(d.getDate() - 1); } return n; }
+
+// ---------- Installed on the iPad ----------
+async function keepOffline() {
+  const home = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+  $('#install').hidden = !!home; navigator.storage?.persist?.().catch(() => {});
+  if (!('serviceWorker' in navigator)) return;
+  try {
+    await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready;
+    if (home && !save.kept) { save.kept = true; persist(); toast('Saved on this iPad. Little Grand now works without internet.'); }
+  } catch {}
+}
+
+// ---------- Home ----------
+const star = on => `<svg viewBox="0 0 24 24" class="${on ? 'on' : ''}" aria-hidden="true"><path d="M12 2.6l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.2 1.2-6.5L2.5 9.5l6.6-.9z"/></svg>`;
+const stars = n => `<span class="stars" role="img" aria-label="${n} of 3 stars">${[1, 2, 3].map(i => star(i <= n)).join('')}</span>`;
+let level = 0;
+function renderHome() {
+  const nx = nextLesson(), started = Object.keys(save.lessons).length;
+  $('#go').textContent = started ? 'Continue' : 'Start lesson 1';
+  $('#nextname').textContent = `Lesson ${LESSONS.indexOf(nx) + 1}: ${nx.title}`;
+  const s = streak(), mins = Math.round((save.days[today()] || 0) / 60);
+  $('#stat').textContent = started || s ? `${s} day${s === 1 ? '' : 's'} in a row, ${mins} min today` : 'About five minutes, on a real piano or on the screen.';
+  $('#units').innerHTML = COURSE.map(u => `<section class="unit"><header><h3>${u.name}</h3><p>${u.about}</p></header><ol>${u.lessons.map(l => {
+    const i = LESSONS.indexOf(l), st = save.lessons[l.id] || 0;
+    return `<li><button data-lesson="${l.id}" class="${l === nx ? 'next' : ''}"><b>${i + 1}</b><span>${l.title}</span>${st ? stars(st) : l === nx ? '<i>Up next</i>' : ''}</button></li>`;
+  }).join('')}</ol></section>`).join('');
+  $('#songs').innerHTML = SONGS.filter(s => !level || Math.min(4, s.level) === level).map(s => `<li><button data-song="${s.id}"><span><strong>${s.title}</strong><small>${s.by}</small></span><em>${['', 'First tunes', 'Easy', 'Medium', 'Harder', 'Challenge'][s.level]}</em>${stars(save.songs[s.id] || 0)}</button></li>`).join('');
+  document.querySelectorAll('#levels button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.level === level));
+  $('#inmic').setAttribute('aria-pressed', save.input === 'mic'); $('#intouch').setAttribute('aria-pressed', save.input !== 'mic');
+}
+
+// ---------- Choosing an input ----------
+let toastT; function toast(t) { const e = $('#toast'); e.textContent = t; e.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => e.hidden = true, 5200); }
+async function useInput(kind) {
+  save.input = kind; persist(); renderHome();
+  if (kind === 'mic') { Sound.on(true); return await micOn(); }
+  Mic.stop(); Sound.on(false); return true;
+}
+async function micOn() {
+  try { await Mic.start(); return true; } catch (e) {
+    // Not saved here: allowing the microphone can reload the page, and the choice should survive that.
+    save.input = 'touch'; renderHome(); Sound.on(false);
+    toast(e.name === 'NotFoundError' ? 'No microphone found, so you’re using the keys on screen.' : INSTALLED ? 'The microphone is blocked. Close the app, open it again and tap Allow, or look in Settings, Safari, Microphone. For now, use the keys on screen.' : 'The microphone is off for this page. Open it in Safari and allow the microphone to use a real piano. For now, use the keys on screen.');
+    return false;
+  }
+}
+const askInput = () => new Promise(res => {
+  if (save.input) return res();
+  const d = $('#ask'); d.showModal();
+  d.onclick = async e => { const k = e.target.closest('[data-in]')?.dataset.in; if (!k) return; d.close(); await useInput(k); res(); };
+  d.oncancel = () => { save.input = 'touch'; res(); };
+});
+
+// ---------- Player ----------
+const P = { on: false };
+const palette = () => ({ ink: css('--ink'), soft: css('--soft'), staff: css('--staff'), paper: css('--paper'), now: css('--now'), hit: css('--hit'), miss: css('--miss'), R: css('--right'), L: css('--left'), font: getComputedStyle(document.body).fontFamily });
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { P.col = palette(); });
+new MutationObserver(() => { P.col = palette(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+function openPlayer(src, o) { // o: {hands, timed, title, tip, done(result), quit()}
+  P.src = src; P.sc = compile(src); P.o = o; P.on = true;
+  const both = P.sc.hands.R && P.sc.hands.L;
+  P.hands = both ? (o.hands || 'B') : P.sc.hands.R ? 'R' : 'L'; P.timed = !!o.timed; P.rate = P.timed ? .8 : 1; P.col = palette();
+  $('#player').hidden = false; $('#card').hidden = true; $('#hands').hidden = !both; $('#ptitle').textContent = o.title || src.title; $('#rate').value = P.rate * 100;
+  const all = P.sc.items.flatMap(i => i.notes.map(n => n.midi)), narrow = innerWidth < 620;
+  let lo = Math.min(...all), hi = Math.max(...all); lo -= lo % 12; hi += 11 - hi % 12;
+  const want = narrow ? 12 : 24; if (hi - lo + 1 < want) { if (lo >= 60) hi += 12; else hi += 12; } if (hi > 96) hi = 96;
+  if (narrow && hi - lo > 23) { lo = Math.min(...all); hi = Math.max(...all); }
+  P.keys = new Keys($('#pkeys'), lo, hi, { play: m => { Sound.on(save.input === 'mic'); Sound.play(m); P.touched = performance.now(); noteOn(m, 'touch'); }, labels: save.names ? 'all' : 'c' });
+  Sound.on(save.input === 'mic'); Sound.warm(all);
+  reset(); if (!P.raf) P.raf = requestAnimationFrame(frame);
+}
+function reset(from = 0) {
+  Sound.hush(); P.evs = eventsFor(P.sc, P.hands); P.i = Math.max(0, P.evs.findIndex(e => e.beat >= from - 1e-6)); P.first = P.i;
+  P.pos = P.evs[P.i].beat; P.run = false; P.demo = false; P.over = false; P.wrong = 0; P.hits = 0; P.ringing = P.pos; P.state = new Map(); P.began = null; P.sched = [];
+  if (Mic.judge) Mic.judge = new Judge(Mic.hear);
+  controls();
+  say(P.o.tip || (P.timed ? 'Press Start. You get one bar of clicks first.' : 'Press Start, then play the first note. The music waits for you.'));
+}
+function controls() {
+  $('#start').textContent = P.run ? 'Pause' : P.began != null ? 'Resume' : 'Start'; $('#start').classList.toggle('big', !P.run); $('#listen').textContent = P.demo ? 'Stop' : 'Listen';
+  $('#mwait').setAttribute('aria-pressed', !P.timed); $('#mtime').setAttribute('aria-pressed', P.timed);
+  for (const b of $('#hands').children) b.setAttribute('aria-pressed', b.dataset.h === P.hands);
+  for (const k of ['names', 'fingers', 'guide']) $('#o' + k).setAttribute('aria-pressed', save[k]);
+  $('#ratev').textContent = `${Math.round(P.src.bpm * P.rate)} beats a minute`;
+}
+function say(t, cls = '') { const e = $('#say'); if (e.textContent !== t) e.textContent = t; e.className = cls; }
+async function start() {
+  if (P.run || P.demo) return pause();
+  Sound.on(save.input === 'mic');
+  if (save.input === 'mic' && !await micOn()) controls();
+  if (P.over) reset();
+  P.run = true; if (P.began == null) P.began = P.pos; begin(); controls(); if (!P.timed) say('Your turn');
+}
+function begin() { // sets the clock and lines up clicks and any part the app plays
+  const spb = 60 / (P.src.bpm * P.rate), lead = P.timed || P.demo ? (P.demo ? .5 : Math.max(P.sc.barLen, 3)) : 0;
+  P.spb = spb; P.t0 = Sound.now + .15 + lead * spb - P.pos * spb; P.tickAt = P.demo ? 1e9 : Math.ceil(P.pos - lead - 1e-6); P.cue = P.pos - 1e-6;
+}
+function pause() { const wasDemo = P.demo; P.run = P.demo = false; Sound.hush(); if (wasDemo) reset(P.listenFrom); else { controls(); say('Paused'); } }
+function listen() {
+  if (P.demo) return pause(); if (P.over) reset(); if (P.run) pause();
+  Sound.on(save.input === 'mic'); P.listenFrom = P.evs[Math.min(P.i, P.evs.length - 1)].beat; P.pos = P.listenFrom; P.demo = true; begin(); controls(); say('Listen first');
+}
+const stateOf = n => P.state.get(n) || '';
+const need = ev => ev ? ev.notes.filter(n => !stateOf(n.nt)) : [];
+function noteOn(m, via) {
+  if (!P.on || P.demo) return;
+  if (!P.run) return;
+  if (P.timed) {
+    const b = P.pos - (via === 'mic' ? .1 / P.spb : 0), win = Math.min(.45, .3 / P.spb * 1);
+    let best = null;
+    for (const ev of P.evs) { const d = Math.abs(ev.beat - b); if (d > win) continue; const n = ev.notes.find(n => n.midi === m && !stateOf(n.nt)); if (n && (!best || d < best.d)) best = { d, n, late: b - ev.beat }; }
+    if (best) { P.state.set(best.n.nt, 'hit'); P.hits++; P.keys.flash(m, 'good'); say(best.d * P.spb < .11 ? 'On the beat' : best.late > 0 ? 'A little late' : 'A little early', 'good'); }
+    else if (P.pos > P.began - win) { P.wrong++; P.keys.flash(m, 'bad'); }
+    return;
+  }
+  const ev = P.evs[P.i]; if (!ev) return;
+  const ns = ev.notes.filter(n => n.midi === m && !stateOf(n.nt));
+  if (ns.length) {
+    ns.forEach(n => P.state.set(n.nt, 'hit')); P.hits += ns.length; P.keys.flash(m, 'good');
+    if (!need(ev).length) { P.i++; if (P.i % 8 === 0) say('Good, keep going', 'good'); if (P.i >= P.evs.length) setTimeout(finish, 700); }
+  } else if (!ev.notes.some(n => n.midi === m)) {
+    P.wrong++; P.keys.flash(m, 'bad', 420);
+    const w = need(ev).sort((a, b) => a.midi - b.midi)[0];
+    if (w) say(m === w.midi - 12 || m === w.midi + 12 ? `Right note, wrong place: play ${w.nt.label} one octave ${m < w.midi ? 'higher' : 'lower'}` : `That was ${labelOf(m)}. Look for ${w.nt.label}, ${m < w.midi ? 'to the right' : 'to the left'}`, 'bad');
+  }
+}
+let lastT = 0;
+function frame(ts) {
+  P.raf = 0; if (!P.on) return; P.raf = requestAnimationFrame(frame);
+  const dt = Math.min(.1, (ts - lastT) / 1000); lastT = ts;
+  if (P.run && !P.over) { const k = today(); save.days[k] = (save.days[k] || 0) + dt; }
+  if ((P.run && P.timed) || P.demo) {
+    P.pos = (Sound.now - P.t0) / P.spb;
+    const ahead = P.pos + .12 / P.spb;
+    while (P.tickAt <= ahead && P.tickAt < P.sc.beats) { Sound.tick(P.t0 + P.tickAt * P.spb, Math.abs(P.tickAt / P.sc.barLen % 1) < 1e-6); P.tickAt++; }
+    // the app plays everything in a demo, or the other hand when keys are on screen
+    if (P.demo || (P.hands !== 'B' && save.input !== 'mic')) for (const it of P.sc.items) if (it.beat > P.cue && it.beat <= ahead && it.notes.length && (P.demo ? P.hands === 'B' || it.hand === P.hands : it.hand !== P.hands))
+      for (const n of it.notes) Sound.play(n.midi, P.t0 + it.beat * P.spb, it.dur * P.spb * .95, P.demo ? .8 : .45);
+    P.cue = Math.max(P.cue, ahead);
+    if (P.demo) { for (const e of P.evs) if (e.beat <= P.pos && e.beat > P.pos - .2) for (const n of e.notes) if (!P.sched.includes(n)) { P.sched.push(n); P.keys.flash(n.midi, 'g' + n.it.hand, n.it.dur * P.spb * 850); } }
+    else {
+      if (P.pos < P.began) { const left = Math.ceil(P.began - P.pos - 1e-6); say(`Ready: ${left}`); }
+      const late = Math.min(.45, .3 / P.spb) + (save.input === 'mic' ? .15 / P.spb : 0);
+      for (const e of P.evs) if (e.beat >= P.began - 1e-6 && e.beat < P.pos - late) for (const n of e.notes) if (!stateOf(n.nt)) P.state.set(n.nt, 'miss');
+    }
+    if (P.pos > P.sc.beats + .3) { if (P.demo) pause(); else finish(); }
+  } else if (!P.timed && P.run) {
+    const to = P.i < P.evs.length ? P.evs[P.i].beat : P.sc.beats; P.pos += (to - P.pos) * Math.min(1, dt * 9);
+  }
+  const meter = $('#mic'); meter.hidden = save.input !== 'mic';
+  if (Mic.on && save.input === 'mic') {
+    Mic.feed(); const h = Mic.hear; $('#lvl').style.transform = `scaleX(${Math.min(1, h.rms * 9).toFixed(2)})`;
+    const m = h.mono && h.mono.conf > .9 ? labelOf(h.mono.midi) : ''; if (m) $('#heard').textContent = m;
+    if (P.run && !P.demo && !P.over && performance.now() - (P.touched || -999) > 500) {
+      let want, size;
+      if (P.timed) {
+        const b = P.pos - .1 / P.spb, win = Math.min(.45, .3 / P.spb), near = P.evs.filter(e => Math.abs(e.beat - b) <= win && need(e).length).sort((x, y) => x.beat - y.beat)[0];
+        want = near ? need(near).map(n => n.midi) : []; size = near ? near.notes.length : 1;
+      } else { const ev = P.evs[P.i]; want = need(ev).map(n => n.midi); size = ev ? ev.notes.length : 1; }
+      const r = Mic.judge.step(performance.now() / 1000, [...new Set(want)], size);
+      r.hits.forEach(x => noteOn(x, 'mic')); if (r.wrong && (P.timed || P.i < P.evs.length)) { if (!P.timed) noteOn(r.wrong, 'mic'); }
+    }
+  }
+  const ev = P.timed ? P.evs.find(e => e.beat > P.pos - .3 && need(e).length) : P.evs[P.i];
+  P.keys.guide(need(ev).map(n => ({ midi: n.midi, hand: n.it.hand, finger: save.fingers && n.nt.finger })), save.guide && !P.demo && !P.over);
+  drawSheet($('#sheet'), P.sc, { pos: P.pos, hands: P.hands, state: stateOf, names: save.names, fingers: save.fingers, col: P.col });
+  $('#bar').style.transform = `scaleX(${Math.max(0, Math.min(1, P.pos / P.sc.beats))})`;
+}
+function finish() {
+  if (P.over || !P.on || !P.run) return; P.over = true; P.run = false; controls();
+  const total = P.evs.filter(e => e.beat >= P.began - 1e-6).reduce((n, e) => n + e.notes.length, 0), score = P.timed ? Math.max(0, P.hits - P.wrong * .25) / total : total / (total + P.wrong);
+  const whole = P.first === 0 && P.began < 1e-6 + P.evs[0].beat, cut = P.timed ? [.5, .72, .9] : [0, .8, .94], st = cut.filter(c => score >= c).length;
+  P.o.done && whole && P.o.done(st, P); persist();
+  const pct = Math.round(P.timed ? P.hits / total * 100 : score * 100);
+  $('#rstars').innerHTML = stars(st);
+  $('#rtitle').textContent = st === 3 ? 'Beautifully played' : st === 2 ? 'Nicely done' : st === 1 ? 'You got through it' : 'Try it a little slower';
+  $('#rtext').textContent = P.timed ? `You caught ${P.hits} of ${total} notes (${pct}%) at ${Math.round(P.src.bpm * P.rate)} beats a minute.${st < 2 ? ' Slow the tempo down and go again.' : P.rate < 1 && st === 3 ? ' Try it a bit faster.' : ''}` : P.wrong ? `${pct}% accurate, with ${P.wrong} stray ${P.wrong === 1 ? 'note' : 'notes'}.` : 'Every note right.';
+  $('#rnext').textContent = P.o.next || 'Done'; $('#result').showModal();
+}
+function closePlayer() { P.on = false; P.run = P.demo = false; Sound.hush(); Mic.stop(); if ($('#result').open) $('#result').close(); $('#player').hidden = true; persist(); renderHome(); }
+
+// ---------- Lessons ----------
+let L = null;
+async function openLesson(id) { await askInput(); L = { l: LESSONS.find(x => x.id === id), i: 0, best: [] }; document.body.classList.add('busy'); step(); }
+function step() {
+  const s = L.l.steps[L.i], n = LESSONS.indexOf(L.l) + 1; $('#dots').innerHTML = L.l.steps.map((_, i) => `<i class="${i < L.i ? 'done' : i === L.i ? 'at' : ''}"></i>`).join('');
+  if ($('#result').open) $('#result').close();
+  const last = L.i === L.l.steps.length - 1;
+  if (!s.ex && !s.song) { P.on = false; Sound.hush(); return card(s, n); }
+  const src = s.ex || songOf(s.song), hn = { R: ', right hand', L: ', left hand', B: ', both hands' }[s.hands] || '';
+  openPlayer(src, { hands: s.hands, timed: s.timed, title: s.ex ? s.h : src.title + hn, next: last ? 'Finish lesson' : 'Next', done: st => { L.best[L.i] = Math.max(L.best[L.i] || 0, st); if (s.song) save.songs[s.song] = Math.max(save.songs[s.song] || 0, s.hands === 'B' || !src.L ? st : Math.min(st, 1)); } });
+}
+function card(s) {
+  $('#player').hidden = false; $('#card').hidden = false; $('#ptitle').textContent = L.l.title; $('#ch').textContent = s.h; $('#cp').textContent = s.p;
+  const k = $('#ckeys'), cv = $('#csheet'); k.hidden = !s.keys; cv.hidden = !s.notes && !s.notesL;
+  if (s.keys) {
+    const ms = s.keys.map(midiOf); let lo = Math.min(...ms), hi = Math.max(...ms); lo -= lo % 12; hi += 11 - hi % 12; if (hi - lo < 23 && innerWidth > 620) hi += 12;
+    const ks = new Keys(k, lo, hi, { play: m => { Sound.on(false); Sound.play(m); }, labels: '' });
+    for (const m of ms) { const e = ks.map.get(m); e.classList.add(ms[0] < 58 ? 'gL' : 'gR'); e.firstChild.textContent = labelOf(m); }
+    s.keys.forEach(n => { ks.map.get(midiOf(n)).firstChild.textContent = pitch(n).label; });
+  } else { const sc = compile({ R: s.notes, L: s.notesL, time: s.time }, false); requestAnimationFrame(() => drawSheet(cv, sc, { still: true, names: true, col: palette() })); }
+}
+function advance() {
+  if (!L) return closePlayer();
+  L.i++;
+  if (L.i >= L.l.steps.length) {
+    const b = L.best.filter(x => x != null), st = Math.max(1, Math.round(b.reduce((a, c) => a + c, 0) / (b.length || 1)));
+    save.lessons[L.l.id] = Math.max(save.lessons[L.l.id] || 0, st); const done = L.l.title; quit(); toast(`${done}: finished. Next up is ${nextLesson().title}.`); return;
+  }
+  step();
+}
+function quit() { L = null; document.body.classList.remove('busy'); closePlayer(); }
+async function openSong(id) { await askInput(); document.body.classList.add('busy'); $('#dots').textContent = ''; const s = songOf(id); openPlayer(s, { hands: 'R', done: (st, p) => { const v = p.hands === 'B' || !s.L ? st : Math.min(st, 1); save.songs[id] = Math.max(save.songs[id] || 0, v); } }); }
+
+// ---------- Sight reading: a fresh line of music each time ----------
+async function openDrill(kind) {
+  await askInput(); document.body.classList.add('busy'); $('#dots').textContent = '';
+  const right = ['C4', 'D4', 'E4', 'F4', 'G4', 'A4', 'B4', 'C5'], left = ['C3', 'D3', 'E3', 'F3', 'G3', 'A3', 'B3'], done = Object.keys(save.lessons).length, R = kind === 'R' ? right.slice(0, done > 13 ? 8 : 5) : left.slice(0, done > 13 ? 7 : 5);
+  const pats = ['qqqq', 'qqh', 'hqq', 'hh', 'qhq']; let at = Math.floor(Math.random() * 5);
+  const walk = () => { const j = [-2, -1, -1, 1, 1, 2, 3, -3][Math.floor(Math.random() * 8)]; at += j; if (at < 0 || at >= R.length) at -= 2 * j; at = Math.max(0, Math.min(R.length - 1, at)); return R[at]; };
+  const line = Array.from({ length: 6 }, () => [...pats[Math.floor(Math.random() * pats.length)]].map(d => walk() + d).join(' ')).join(' | ') + ' | ' + R[0] + 'w';
+  openPlayer({ title: 'Sight reading', bpm: 72, [kind]: line, pos: ['C4', 'C3'] }, { title: `Sight reading, ${kind === 'R' ? 'right' : 'left'} hand`, tip: 'A line nobody has played before. Press Start and take your time.', next: 'New line', again: kind });
+}
+
+// ---------- Tuning check ----------
+async function tuneUp() {
+  save.input = 'mic'; Sound.on(true); if (!await micOn()) return; persist(); renderHome();
+  const d = $('#tune'), out = $('#tunetext'); out.textContent = 'Play the A above middle C and let it ring.'; d.showModal(); Mic.hear.tune = 0; const got = [];
+  const go = () => {
+    if (!d.open || !Mic.on) { Mic.stop(); return; } Mic.feed(); const m = Mic.hear.mono;
+    $('#tunelvl').style.transform = `scaleX(${Math.min(1, Mic.hear.rms * 9).toFixed(2)})`;
+    if (m && m.conf > .93) { const c = (m.midi - 69) * 100 + m.cents; if (Math.abs(c) < 90) got.push(c); else out.textContent = `I hear ${labelOf(m.midi)}. Look for the A above middle C.`; }
+    if (got.length > 45) { got.sort((a, b) => a - b); save.tune = Math.round(got[got.length >> 1]); persist(); out.textContent = Math.abs(save.tune) < 8 ? 'I can hear you, and your piano is in tune.' : `I can hear you. Your piano is ${Math.abs(save.tune)} hundredths of a semitone ${save.tune < 0 ? 'low' : 'high'}, so I’ll listen for it there.`; Mic.stop(); return; }
+    requestAnimationFrame(go);
+  }; go();
+}
+
+// ---------- Buttons ----------
+document.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
+  if (d.lesson) openLesson(d.lesson); else if (d.song) openSong(d.song); else if (d.level) { level = +d.level; renderHome(); } else if (d.drill) openDrill(d.drill);
+  else if (d.h) { P.hands = d.h; reset(); } else if (d.close != null) b.closest('dialog').close();
+});
+$('#go').onclick = () => openLesson(nextLesson().id);
+$('#start').onclick = start; $('#listen').onclick = listen; $('#quit').onclick = quit; $('#cnext').onclick = advance;
+$('#restart').onclick = () => reset(); $('#cback').onclick = () => { if (L.i) { L.i--; step(); } else quit(); };
+$('#back').onclick = () => jump(-1); $('#fwd').onclick = () => jump(1);
+function jump(n) { const b = P.sc.barLen, at = Math.max(0, Math.min(P.sc.beats - b, (Math.floor(P.pos / b + 1e-3) + n) * b)); if (P.evs.some(e => e.beat >= at - 1e-6)) reset(at); }
+$('#mwait').onclick = () => { P.timed = false; reset(); }; $('#mtime').onclick = () => { P.timed = true; reset(); };
+$('#rate').oninput = e => { P.rate = e.target.value / 100; if (P.run && P.timed) pause(); controls(); };
+for (const k of ['names', 'fingers', 'guide']) $('#o' + k).onclick = () => { save[k] = !save[k]; persist(); controls(); if (k === 'names') P.keys.map.forEach((x, m) => x.firstChild.textContent = !isBlack(m) && (save.names || m % 12 === 0) ? labelOf(m) : ''); P.keys.sig = null; };
+$('#ragain').onclick = () => { $('#result').close(); reset(); };
+$('#rnext').onclick = () => { $('#result').close(); if (P.o.again) openDrill(P.o.again); else if (L) advance(); else quit(); };
+$('#result').oncancel = () => reset();
+$('#inmic').onclick = async () => { if (await useInput('mic')) { Mic.stop(); toast('Listening through the microphone. Put the iPad on the music stand.'); } };
+$('#intouch').onclick = () => useInput('touch'); $('#tuneb').onclick = tuneUp;
+$('#tune').onclose = () => Mic.stop();
+const CODES = { KeyA: 60, KeyW: 61, KeyS: 62, KeyE: 63, KeyD: 64, KeyF: 65, KeyT: 66, KeyG: 67, KeyY: 68, KeyH: 69, KeyU: 70, KeyJ: 71, KeyK: 72, KeyO: 73, KeyL: 74, KeyP: 75, Semicolon: 76 };
+addEventListener('keydown', e => { if (e.repeat || e.metaKey || e.ctrlKey || !P.on) return; if (e.code === 'Escape' && !$('#result').open) return quit(); const m = CODES[e.code]; if (m) { Sound.on(save.input === 'mic'); Sound.play(m); P.touched = performance.now(); P.keys.flash(m, 'down', 160); noteOn(m, 'touch'); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden && P.on) { if (P.run || P.demo) pause(); Mic.stop(); persist(); } });
+document.addEventListener('gesturestart', e => { if (P.on) e.preventDefault(); });
+const heroKeys = () => new Keys($('#hkeys'), 48, innerWidth < 620 ? 64 : innerWidth < 1000 ? 76 : 84, { play: m => { Sound.on(false); Sound.play(m); }, labels: 'c' });
+let hw = innerWidth; addEventListener('resize', () => { if (innerWidth !== hw) { hw = innerWidth; heroKeys(); } });
+// Scroll without changing the address: iOS asks for the microphone again whenever the address changes.
+document.querySelectorAll('nav a').forEach(a => a.onclick = e => { e.preventDefault(); $(a.getAttribute('href')).scrollIntoView(); });
+heroKeys(); renderHome(); openCloud(); if (INSTALLED) keepOffline();

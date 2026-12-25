@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Little Grand</title>
+<meta name="claude:search" content="Little Grand is a piano learning app. A person follows step-by-step lessons, plays songs from scrolling sheet music, and gets instant feedback through the microphone from a real piano or from keys on screen. Bright red cover with a playable keyboard, white sheet music pages. Also known as a piano tutor, piano lessons app, or Simply Piano style practice app.">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Little Grand">
+<!--HEAD-->
+<style>
+/*CSS*/
+</style></head><body>
+<main id="home">
+  <div class="hero">
+    <nav><strong>Little Grand</strong><a href="#lessons">Lessons</a><a href="#library">Songs</a><a href="#practice">Practice</a></nav>
+    <div class="pitch"><div><h1>Sit down and play</h1><p id="nextname"></p></div><div class="cta"><button id="go" class="main">Start</button><p id="stat"></p></div></div>
+    <div class="piano"><div id="hkeys" aria-label="Piano keys you can play"></div></div>
+  </div>
+  <p id="install" class="band" hidden><b>Put it on your Home Screen:</b> tap the Share button in Safari, then Add to Home Screen. Open it once from the new icon while you’re online, and after that it works without internet.</p>
+  <div class="band input"><h2>What are you playing on?</h2><div class="pick"><button id="inmic"><b>My real piano</b>The iPad listens through its microphone</button><button id="intouch"><b>Keys on screen</b>Tap the notes on the iPad itself</button></div><button id="tuneb" class="plain">Check that it hears my piano</button></div>
+  <div class="band" id="lessons"><h2>Lessons</h2><div id="units"></div></div>
+  <div class="band pink" id="library"><div class="lh"><h2>Songs</h2><div id="levels" class="seg"><button data-level="0">All</button><button data-level="1">First tunes</button><button data-level="2">Easy</button><button data-level="3">Medium</button><button data-level="4">Harder</button></div></div><ul id="songs"></ul></div>
+  <div class="band dark" id="practice"><div><h2>Read something new</h2><p>A fresh line of music every time, using the notes you know. A few minutes a day is the quickest way to read without thinking.</p></div><div class="pick"><button data-drill="R"><b>Right hand</b>Treble clef</button><button data-drill="L"><b>Left hand</b>Bass clef</button></div></div>
+</main>
+
+<div id="player" hidden>
+  <div class="bar"><button id="quit" class="plain" aria-label="Close">Close</button><strong id="ptitle"></strong><span id="mic" hidden><i><i id="lvl"></i></i><b id="heard"></b></span><span id="dots"></span></div>
+  <div class="tools">
+    <div class="seg"><button id="mwait">Waits for me</button><button id="mtime">In time</button></div>
+    <div class="seg" id="hands"><button data-h="L">Left</button><button data-h="R">Right</button><button data-h="B">Both</button></div>
+    <label><input id="rate" type="range" min="40" max="120" step="5" aria-label="Tempo"><span id="ratev"></span></label>
+    <div class="seg show"><button id="onames">Names</button><button id="ofingers">Fingers</button><button id="oguide">Key hints</button></div>
+  </div>
+  <div class="paper"><canvas id="sheet" aria-label="Sheet music"></canvas><i id="bar"></i></div>
+  <div class="under"><p id="say" aria-live="polite"></p><div><button id="back" aria-label="Back one bar">‹ Bar</button><button id="fwd" aria-label="Forward one bar">Bar ›</button><button id="restart">Restart</button><button id="listen">Listen</button><button id="start" class="main">Start</button></div></div>
+  <div class="piano"><div id="pkeys"></div></div>
+  <div id="card" hidden><div class="art"><canvas id="csheet"></canvas><div id="ckeys"></div></div><div class="words"><h2 id="ch"></h2><p id="cp"></p><div><button id="cback">Back</button><button id="cnext" class="main">Got it</button></div></div></div>
+</div>
+
+<dialog id="ask"><h2>What will you play on?</h2><p>You can change this at any time.</p><div class="pick"><button data-in="mic"><b>My real piano</b>Uses the microphone. Sound is checked on the iPad and never recorded.</button><button data-in="touch"><b>Keys on screen</b>Start right now, no piano needed.</button></div></dialog>
+<dialog id="result"><div id="rstars"></div><h2 id="rtitle"></h2><p id="rtext"></p><div class="row"><button id="ragain">Play again</button><button id="rnext" class="main">Next</button></div></dialog>
+<dialog id="tune"><h2>Can it hear you?</h2><p id="tunetext"></p><span class="meter"><i id="tunelvl"></i></span><div class="row"><button data-close class="main">Done</button></div></dialog>
+<div id="toast" role="status" hidden></div>
+<script>
+{
+/*JS*/
+}
+</script></body></html>
