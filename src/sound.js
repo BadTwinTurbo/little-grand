@@ -55,5 +55,7 @@ const Mic = {
     this.buf = new Float32Array(FFT_N); this.hear = new Hearing(this.ctx.sampleRate); this.hear.tune = save.tune || 0; this.judge = new Judge(this.hear); this.on = true;
   },
   stop() { this.stream?.getTracks().forEach(t => t.stop()); this.ctx?.close?.().catch(() => {}); this.on = false; this.stream = this.ctx = null; },
+  get db() { return 20 * Math.log10(this.hear.rms + 1e-7); },
+  get level() { return Math.max(0, Math.min(1, (this.db + 78) / 53)).toFixed(2); }, // loudness as the ear hears it, so quiet sound still shows
   feed() { this.an.getFloatTimeDomainData(this.buf); this.hear.feed(this.buf); },
 };

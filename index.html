@@ -41,7 +41,7 @@ ol,ul{list-style:none;margin:0;padding:0}.unit button{display:flex;align-items:c
 #player{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;z-index:5;overscroll-behavior:none}
 .bar{display:flex;align-items:center;gap:16px;padding:4px 16px;background:var(--red);color:#fff;min-height:54px}.bar strong{font-size:19px;line-height:1.2;flex:1}.bar .plain{color:#fff}
 #dots{display:flex;gap:6px}#dots i{width:12px;height:12px;border-radius:50%;border:2px solid #fff}#dots .done{background:#fff}#dots .at{background:#ffb3bc;transform:scale(1.25)}
-#mic{display:flex;align-items:center;gap:8px;font-weight:800}#mic>i,.meter{display:block;width:70px;height:8px;border-radius:4px;background:#0004;overflow:hidden}#lvl,#tunelvl{display:block;height:100%;background:#fff;transform:scaleX(0);transform-origin:left}#heard{width:2em}.meter{width:100%;height:12px;background:var(--pink)}#tunelvl{background:var(--red)}
+#mic{display:flex;align-items:center;gap:8px;font-weight:800}#mic>i,.meter{display:block;width:70px;height:8px;border-radius:4px;background:#0004;overflow:hidden}#lvl,#tunelvl{display:block;height:100%;background:#fff;transform:scaleX(0);transform-origin:left}#heard{width:2em}.meter{width:100%;height:12px;background:var(--pink)}#tunelvl{background:var(--red)}#tunedb{display:block;margin-top:8px;color:var(--soft)}
 .tools{display:flex;flex-wrap:wrap;gap:8px 22px;align-items:center;padding:8px 16px;border-bottom:1px solid var(--rule)}.tools label{display:flex;align-items:center;gap:10px;font-size:15px}input[type=range]{accent-color:var(--red);width:130px;height:44px}.show{margin-left:auto}
 .paper{flex:1;min-height:120px;position:relative;background:var(--paper)}#sheet{position:absolute;inset:0;width:100%;height:100%}#bar{position:absolute;left:0;right:0;bottom:0;height:4px;background:var(--red);transform:scaleX(0);transform-origin:left}
 .under{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:8px 16px;border-top:1px solid var(--rule)}.under p{flex:1 1 260px;font-size:19px;font-weight:600;line-height:1.25}.under p.good{color:var(--hit)}.under p.bad{color:var(--bad)}.under div{display:flex;flex-wrap:wrap;gap:6px}#start{min-width:112px}
@@ -85,7 +85,7 @@ dialog{border:0;border-radius:16px;background:var(--bg);color:var(--ink);padding
 
 <dialog id="ask"><h2>What will you play on?</h2><p>You can change this at any time.</p><div class="pick"><button data-in="mic"><b>My real piano</b>Uses the microphone. Sound is checked on the iPad and never recorded.</button><button data-in="touch"><b>Keys on screen</b>Start right now, no piano needed.</button></div></dialog>
 <dialog id="result"><div id="rstars"></div><h2 id="rtitle"></h2><p id="rtext"></p><div class="row"><button id="ragain">Play again</button><button id="rnext" class="main">Next</button></div></dialog>
-<dialog id="tune"><h2>Can it hear you?</h2><p id="tunetext"></p><span class="meter"><i id="tunelvl"></i></span><div class="row"><button data-close class="main">Done</button></div></dialog>
+<dialog id="tune"><h2>Can it hear you?</h2><p id="tunetext"></p><span class="meter"><i id="tunelvl"></i></span><small id="tunedb"></small><div class="row"><button data-close class="main">Done</button></div></dialog>
 <div id="toast" role="status" hidden></div>
 <script>
 // A function, not a bare { } block: Safari 16 loses names declared in a large block.
@@ -364,7 +364,7 @@ const FFT_N = 8192;
 const freqOf = m => 440 * 2 ** ((m - 69) / 12);
 class Hearing { // pure signal maths, no browser parts
   constructor(rate) {
-    this.rate = rate; this.tune = 0; this.max = 0; this.rms = 0; this.floor = .002; this.mono = null;
+    this.rate = rate; this.tune = 0; this.max = 0; this.rms = 0; this.floor = .0005; this.ref = .003; this.mono = null;
     this.re = new Float32Array(FFT_N); this.im = new Float32Array(FFT_N); this.mag = new Float32Array(FFT_N / 2);
     this.hann = Float32Array.from({ length: FFT_N }, (_, i) => .5 - .5 * Math.cos(2 * Math.PI * i / FFT_N));
     this.small = new Float32Array(2048);
@@ -373,8 +373,11 @@ class Hearing { // pure signal maths, no browser parts
     this.buf = buf;
     let s = 0; for (let i = FFT_N - 2048; i < FFT_N; i++) s += buf[i] * buf[i];
     this.rms = Math.sqrt(s / 2048);
-    this.floor = this.rms < this.floor ? this.floor * .9 + this.rms * .1 : Math.min(.01, this.floor * 1.002 + 1e-7);
-    this.loud = this.rms > Math.max(.0025, this.floor * 2.5);
+    // Background level: drops at once in a pause, creeps up slowly so long playing isn't taken for noise.
+    // Old iPads give a very quiet raw signal, so everything is judged against it and not against a fixed volume.
+    this.floor = this.rms < this.floor ? this.floor * .9 + this.rms * .1 : Math.min(.003, this.floor * 1.0004 + 1e-9);
+    this.ref = Math.max(.0003, this.rms, this.ref * .9995);
+    this.loud = this.rms > Math.max(.00004, this.floor * 1.5);
     // sharpness of the last 21 ms: jumps when any hammer strikes
     s = 0; for (let i = FFT_N - 1024; i < FFT_N; i++) { const d = buf[i] - buf[i - 1]; s += d * d; }
     this.edge = Math.sqrt(s / 1024);
@@ -411,9 +414,16 @@ class Hearing { // pure signal maths, no browser parts
     }
     return best;
   }
+  // Does the pitch stand well clear of the hiss around it?
+  clear(f) {
+    const c = Math.round(f / this.rate * FFT_N), a = Array.from(this.mag.subarray(Math.max(3, c - 36), c + 37)).sort((x, y) => x - y);
+    return this.peak(f) > 7 * a[Math.floor(a.length * .3)];
+  }
   present(midi) {
     if (!this.loud) return false;
-    const f = freqOf(midi + this.tune / 100), a = [1, 2, 3, 4].map(k => this.peak(f * k) / this.max);
+    const f = freqOf(midi + this.tune / 100);
+    if (!this.clear(f) && !(midi < 52 && this.clear(2 * f))) return false;
+    const a = [1, 2, 3, 4].map(k => this.peak(f * k) / this.max);
     const seen = a.filter(x => x > .025).length;
     return midi < 52 ? Math.max(a[0], a[1]) > .1 && a[0] > .02 && seen >= 2 : a[0] > .1 && (seen >= 2 || a[0] > .4);
   }
@@ -474,7 +484,7 @@ class Judge {
       const r = this.last.get(m);
       if (r && now - r.at <= .13) continue;
       if (r) { // still ringing from before? then ask for a fresh strike, unless it had clearly died away
-        const struck = now - (this.struck ?? -9) < .2, [lo, hi] = r.now.map((v, i) => (v - .3) / (r.min[i] + 1e-6));
+        const struck = now - (this.struck ?? -9) < .2, [lo, hi] = r.now.map((v, i) => (v - 4 * h.ref) / (r.min[i] + 1e-9));
         if (!(lo > 4 || (struck && (lo > 1.3 || hi > 1.6)))) continue;
       }
       if (size === 1 && !this.recent.includes(m - 12)) { // an octave too low sounds similar: look for its extra partials
@@ -704,6 +714,8 @@ const Mic = {
     this.buf = new Float32Array(FFT_N); this.hear = new Hearing(this.ctx.sampleRate); this.hear.tune = save.tune || 0; this.judge = new Judge(this.hear); this.on = true;
   },
   stop() { this.stream?.getTracks().forEach(t => t.stop()); this.ctx?.close?.().catch(() => {}); this.on = false; this.stream = this.ctx = null; },
+  get db() { return 20 * Math.log10(this.hear.rms + 1e-7); },
+  get level() { return Math.max(0, Math.min(1, (this.db + 78) / 53)).toFixed(2); }, // loudness as the ear hears it, so quiet sound still shows
   feed() { this.an.getFloatTimeDomainData(this.buf); this.hear.feed(this.buf); },
 };
 
@@ -887,7 +899,7 @@ function frame(ts) {
   }
   const meter = $('#mic'); meter.hidden = save.input !== 'mic';
   if (Mic.on && save.input === 'mic') {
-    Mic.feed(); const h = Mic.hear; $('#lvl').style.transform = `scaleX(${Math.min(1, h.rms * 9).toFixed(2)})`;
+    Mic.feed(); const h = Mic.hear; $('#lvl').style.transform = `scaleX(${Mic.level})`;
     const m = h.mono && h.mono.conf > .9 ? labelOf(h.mono.midi) : ''; if (m) $('#heard').textContent = m;
     if (P.run && !P.demo && !P.over && performance.now() - (P.touched || -999) > 500) {
       let want, size;
@@ -963,10 +975,11 @@ async function openDrill(kind) {
 // ---------- Tuning check ----------
 async function tuneUp() {
   save.input = 'mic'; Sound.on(true); if (!await micOn()) return; persist(); renderHome();
-  const d = $('#tune'), out = $('#tunetext'); out.textContent = 'Play the A above middle C and let it ring.'; d.showModal(); Mic.hear.tune = 0; const got = [];
+  const d = $('#tune'), out = $('#tunetext'); out.textContent = 'Play the A above middle C and let it ring.'; d.showModal(); Mic.hear.tune = 0; const got = []; let seen = 0, top = -200;
   const go = () => {
     if (!d.open || !Mic.on) { Mic.stop(); return; } Mic.feed(); const m = Mic.hear.mono;
-    $('#tunelvl').style.transform = `scaleX(${Math.min(1, Mic.hear.rms * 9).toFixed(2)})`;
+    $('#tunelvl').style.transform = `scaleX(${Mic.level})`;
+    top = Math.max(Mic.db, top - .05); if (seen++ % 15 === 0) $('#tunedb').textContent = `Loudest sound ${Math.round(top)} dB, quiet room ${Math.round(20 * Math.log10(Mic.hear.floor + 1e-7))} dB`;
     if (m && m.conf > .93) { const c = (m.midi - 69) * 100 + m.cents; if (Math.abs(c) < 90) got.push(c); else out.textContent = `I hear ${labelOf(m.midi)}. Look for the A above middle C.`; }
     if (got.length > 45) { got.sort((a, b) => a - b); save.tune = Math.round(got[got.length >> 1]); persist(); out.textContent = Math.abs(save.tune) < 8 ? 'I can hear you, and your piano is in tune.' : `I can hear you. Your piano is ${Math.abs(save.tune)} hundredths of a semitone ${save.tune < 0 ? 'low' : 'high'}, so I’ll listen for it there.`; Mic.stop(); return; }
     requestAnimationFrame(go);

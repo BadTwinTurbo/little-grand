@@ -178,7 +178,7 @@ function frame(ts) {
   }
   const meter = $('#mic'); meter.hidden = save.input !== 'mic';
   if (Mic.on && save.input === 'mic') {
-    Mic.feed(); const h = Mic.hear; $('#lvl').style.transform = `scaleX(${Math.min(1, h.rms * 9).toFixed(2)})`;
+    Mic.feed(); const h = Mic.hear; $('#lvl').style.transform = `scaleX(${Mic.level})`;
     const m = h.mono && h.mono.conf > .9 ? labelOf(h.mono.midi) : ''; if (m) $('#heard').textContent = m;
     if (P.run && !P.demo && !P.over && performance.now() - (P.touched || -999) > 500) {
       let want, size;
@@ -254,10 +254,11 @@ async function openDrill(kind) {
 // ---------- Tuning check ----------
 async function tuneUp() {
   save.input = 'mic'; Sound.on(true); if (!await micOn()) return; persist(); renderHome();
-  const d = $('#tune'), out = $('#tunetext'); out.textContent = 'Play the A above middle C and let it ring.'; d.showModal(); Mic.hear.tune = 0; const got = [];
+  const d = $('#tune'), out = $('#tunetext'); out.textContent = 'Play the A above middle C and let it ring.'; d.showModal(); Mic.hear.tune = 0; const got = []; let seen = 0, top = -200;
   const go = () => {
     if (!d.open || !Mic.on) { Mic.stop(); return; } Mic.feed(); const m = Mic.hear.mono;
-    $('#tunelvl').style.transform = `scaleX(${Math.min(1, Mic.hear.rms * 9).toFixed(2)})`;
+    $('#tunelvl').style.transform = `scaleX(${Mic.level})`;
+    top = Math.max(Mic.db, top - .05); if (seen++ % 15 === 0) $('#tunedb').textContent = `Loudest sound ${Math.round(top)} dB, quiet room ${Math.round(20 * Math.log10(Mic.hear.floor + 1e-7))} dB`;
     if (m && m.conf > .93) { const c = (m.midi - 69) * 100 + m.cents; if (Math.abs(c) < 90) got.push(c); else out.textContent = `I hear ${labelOf(m.midi)}. Look for the A above middle C.`; }
     if (got.length > 45) { got.sort((a, b) => a - b); save.tune = Math.round(got[got.length >> 1]); persist(); out.textContent = Math.abs(save.tune) < 8 ? 'I can hear you, and your piano is in tune.' : `I can hear you. Your piano is ${Math.abs(save.tune)} hundredths of a semitone ${save.tune < 0 ? 'low' : 'high'}, so I’ll listen for it there.`; Mic.stop(); return; }
     requestAnimationFrame(go);

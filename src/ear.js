@@ -3,7 +3,7 @@ const FFT_N = 8192;
 const freqOf = m => 440 * 2 ** ((m - 69) / 12);
 class Hearing { // pure signal maths, no browser parts
   constructor(rate) {
-    this.rate = rate; this.tune = 0; this.max = 0; this.rms = 0; this.floor = .002; this.mono = null;
+    this.rate = rate; this.tune = 0; this.max = 0; this.rms = 0; this.floor = .0005; this.ref = .003; this.mono = null;
     this.re = new Float32Array(FFT_N); this.im = new Float32Array(FFT_N); this.mag = new Float32Array(FFT_N / 2);
     this.hann = Float32Array.from({ length: FFT_N }, (_, i) => .5 - .5 * Math.cos(2 * Math.PI * i / FFT_N));
     this.small = new Float32Array(2048);
@@ -12,8 +12,11 @@ class Hearing { // pure signal maths, no browser parts
     this.buf = buf;
     let s = 0; for (let i = FFT_N - 2048; i < FFT_N; i++) s += buf[i] * buf[i];
     this.rms = Math.sqrt(s / 2048);
-    this.floor = this.rms < this.floor ? this.floor * .9 + this.rms * .1 : Math.min(.01, this.floor * 1.002 + 1e-7);
-    this.loud = this.rms > Math.max(.0025, this.floor * 2.5);
+    // Background level: drops at once in a pause, creeps up slowly so long playing isn't taken for noise.
+    // Old iPads give a very quiet raw signal, so everything is judged against it and not against a fixed volume.
+    this.floor = this.rms < this.floor ? this.floor * .9 + this.rms * .1 : Math.min(.003, this.floor * 1.0004 + 1e-9);
+    this.ref = Math.max(.0003, this.rms, this.ref * .9995);
+    this.loud = this.rms > Math.max(.00004, this.floor * 1.5);
     // sharpness of the last 21 ms: jumps when any hammer strikes
     s = 0; for (let i = FFT_N - 1024; i < FFT_N; i++) { const d = buf[i] - buf[i - 1]; s += d * d; }
     this.edge = Math.sqrt(s / 1024);
@@ -50,9 +53,16 @@ class Hearing { // pure signal maths, no browser parts
     }
     return best;
   }
+  // Does the pitch stand well clear of the hiss around it?
+  clear(f) {
+    const c = Math.round(f / this.rate * FFT_N), a = Array.from(this.mag.subarray(Math.max(3, c - 36), c + 37)).sort((x, y) => x - y);
+    return this.peak(f) > 7 * a[Math.floor(a.length * .3)];
+  }
   present(midi) {
     if (!this.loud) return false;
-    const f = freqOf(midi + this.tune / 100), a = [1, 2, 3, 4].map(k => this.peak(f * k) / this.max);
+    const f = freqOf(midi + this.tune / 100);
+    if (!this.clear(f) && !(midi < 52 && this.clear(2 * f))) return false;
+    const a = [1, 2, 3, 4].map(k => this.peak(f * k) / this.max);
     const seen = a.filter(x => x > .025).length;
     return midi < 52 ? Math.max(a[0], a[1]) > .1 && a[0] > .02 && seen >= 2 : a[0] > .1 && (seen >= 2 || a[0] > .4);
   }
@@ -113,7 +123,7 @@ class Judge {
       const r = this.last.get(m);
       if (r && now - r.at <= .13) continue;
       if (r) { // still ringing from before? then ask for a fresh strike, unless it had clearly died away
-        const struck = now - (this.struck ?? -9) < .2, [lo, hi] = r.now.map((v, i) => (v - .3) / (r.min[i] + 1e-6));
+        const struck = now - (this.struck ?? -9) < .2, [lo, hi] = r.now.map((v, i) => (v - 4 * h.ref) / (r.min[i] + 1e-9));
         if (!(lo > 4 || (struck && (lo > 1.3 || hi > 1.6)))) continue;
       }
       if (size === 1 && !this.recent.includes(m - 12)) { // an octave too low sounds similar: look for its extra partials
