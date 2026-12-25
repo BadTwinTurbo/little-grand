@@ -4,7 +4,7 @@ const PATHS = Object.fromEntries(Object.entries(GLYPHS).map(([k, d]) => [k, new 
 const probe = document.body.appendChild(document.createElement('i')); probe.hidden = true;
 const css = n => { probe.style.color = `var(${n})`; return getComputedStyle(probe).color; };
 function fitCanvas(cv) {
-  const r = Math.min(3, devicePixelRatio || 1), w = cv.clientWidth, h = cv.clientHeight;
+  const r = Math.min(2, devicePixelRatio || 1), w = cv.clientWidth, h = cv.clientHeight;
   if (cv.width !== Math.round(w * r) || cv.height !== Math.round(h * r)) { cv.width = Math.round(w * r); cv.height = Math.round(h * r); }
   const c = cv.getContext('2d'); c.setTransform(r, 0, 0, r, 0, 0); c.clearRect(0, 0, w, h);
   return [c, w, h];

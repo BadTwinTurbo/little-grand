@@ -1,5 +1,5 @@
 // Keeps the whole app on the device so it opens without internet. build.sh fills in the version.
-const CACHE = 'little-grand-a1517afca2', FILES = ['./', 'manifest.webmanifest', 'fonts/rethink-sans.woff2', 'icons/180.png', 'icons/192.png', 'icons/512.png'];
+const CACHE = 'little-grand-cde59b8b59', FILES = ['./', 'manifest.webmanifest', 'fonts/rethink-sans.woff2', 'icons/180.png', 'icons/192.png', 'icons/512.png'];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' }))))); });
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('little-grand-') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {

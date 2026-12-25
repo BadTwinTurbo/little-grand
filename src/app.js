@@ -33,7 +33,9 @@ async function openCloud() {
 const LESSONS = COURSE.flatMap(u => u.lessons), songOf = id => SONGS.find(s => s.id === id);
 // Each finished step is kept as "lesson-step": best stars. A finished lesson counts as having every step done.
 const stepDone = (l, i) => save.steps[`${l.id}-${i}`] || (save.lessons[l.id] ? 1 : 0);
-const markStep = (l, i, st) => { const k = `${l.id}-${i}`; save.steps[k] = Math.max(save.steps[k] || 0, st, 1); persist(); };
+const markStep = (l, i, st) => { const k = `${l.id}-${i}`; save.steps[k] = Math.max(save.steps[k] || 0, st); persist(); };
+const isRead = s => !s.ex && !s.song; // an explanation: reading it earns full marks
+const stepStars = (l, i) => { const n = save.steps[`${l.id}-${i}`] || 0; return isRead(l.steps[i]) ? (stepDone(l, i) ? 5 : 0) : n; };
 const firstLeft = l => l.steps.findIndex((_, i) => !stepDone(l, i));
 const nextLesson = () => LESSONS.find(l => !save.lessons[l.id]) || LESSONS[LESSONS.length - 1];
 function streak() { let n = 0; const d = new Date(); const key = () => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; if (!save.days[key()]) d.setDate(d.getDate() - 1); while (save.days[key()]) { n++; d.setDate(d.getDate() - 1); } return n; }
@@ -220,7 +222,7 @@ function frame(ts) {
     }
     if (P.pos > P.sc.beats + .3) { if (P.demo) pause(); else finish(); }
   } else if (!P.timed && P.run) {
-    const to = P.i < P.evs.length ? P.evs[P.i].beat : P.sc.beats; P.pos += (to - P.pos) * Math.min(1, dt * 9);
+    const to = P.i < P.evs.length ? P.evs[P.i].beat : P.sc.beats; P.pos = Math.abs(to - P.pos) < .004 ? to : P.pos + (to - P.pos) * Math.min(1, dt * 9);
   }
   const meter = $('#mic'); meter.hidden = save.input !== 'mic';
   if (Mic.on && save.input === 'mic') {
@@ -238,7 +240,10 @@ function frame(ts) {
   }
   const ev = P.timed ? P.evs.find(e => e.beat > P.pos - .3 && need(e).length) : P.evs[P.i];
   P.keys.guide(need(ev).map(n => ({ midi: n.midi, hand: n.it.hand, finger: save.fingers && n.nt.finger })), save.guide && !P.demo && !P.over);
-  drawSheet($('#sheet'), P.sc, { pos: P.pos, hands: P.hands, state: stateOf, names: save.names, fingers: save.fingers, col: P.col });
+  // Redraw the music only when it has changed: on an older iPad that leaves far more time for listening.
+  const cv = $('#sheet'), pic = [P.pos.toFixed(3), P.state.size, P.hands, save.names, save.fingers, cv.clientWidth, cv.clientHeight].join(); if (pic === P.pic && P.col === P.picCol && P.sc === P.picSc) return;
+  P.pic = pic; P.picCol = P.col; P.picSc = P.sc;
+  drawSheet(cv, P.sc, { pos: P.pos, hands: P.hands, state: stateOf, names: save.names, fingers: save.fingers, col: P.col });
   $('#bar').style.transform = `scaleX(${Math.max(0, Math.min(1, P.pos / P.sc.beats))})`;
 }
 function finish() {
@@ -249,6 +254,7 @@ function finish() {
   $('#rstars').innerHTML = stars(st);
   $('#rtitle').textContent = ['', 'You got through it', 'Getting there', 'Good work', 'Very good', 'Beautifully played'][st];
   $('#rtext').textContent = P.timed ? `You caught ${P.hits} of ${total} notes at ${Math.round(P.src.bpm * P.rate)} beats a minute${P.wrong ? `, with ${P.wrong} wrong ${P.wrong === 1 ? 'note' : 'notes'}` : ''}.` : clean < total ? `${clean} of ${total} notes right first time. The ones you corrected are red on the music.` : save.input === 'mic' ? `All ${total} notes played, and no wrong ones heard.` : `All ${total} notes right first time.`;
+  if (!whole) $('#rtext').textContent += ' Play it from the very beginning to save your stars.';
   $('#rhead').textContent = tips.length ? 'What to work on' : 'Next step';
   $('#rtips').textContent = ''; for (const t of tips.length ? tips : [st < 5 ? 'Play it once more, a little slower, and aim for every note first time.' : !P.timed ? 'Now play it In time, with the tempo turned down to start.' : P.rate < 1 ? 'Clean and steady. Raise the tempo a little.' : save.guide ? 'Turn off Key hints and read it from the music alone.' : 'You have this one. Try something new.']) $('#rtips').append(el('li', '', t));
   $('#rnext').textContent = P.o.next || 'Done'; $('#result').showModal();
@@ -262,18 +268,22 @@ const stepKind = s => (s.song ? 'Song' : s.ex ? 'Exercise' : 'Learn') + (s.timed
 function pickStep(id) { // the list of steps in one lesson
   const l = LESSONS.find(x => x.id === id), at = firstLeft(l);
   $('#stitle').textContent = `Lesson ${LESSONS.indexOf(l) + 1}: ${l.title}`;
-  $('#steplist').innerHTML = l.steps.map((s, i) => `<li><button data-of="${id}" data-step="${i}" class="${i === at ? 'next' : ''}"><b>${i + 1}</b><span>${stepName(s)}<small>${stepKind(s)}</small></span>${stepDone(l, i) ? (s.ex || s.song) && save.steps[`${id}-${i}`] ? stars(save.steps[`${id}-${i}`]) : '<i>Done</i>' : i === at ? `<i>${i ? 'Continue' : 'Start'}</i>` : ''}</button></li>`).join('');
+  $('#steplist').innerHTML = l.steps.map((s, i) => `<li><button data-of="${id}" data-step="${i}" class="${i === at ? 'next' : ''}"><b>${i + 1}</b><span>${stepName(s)}<small>${stepKind(s)}</small></span><em>${i === at ? `<i>${i ? 'Continue' : 'Start'}</i>` : stepDone(l, i) && stepStars(l, i) < 1 ? '<i>Play it to get stars</i>' : ''}${stars(stepStars(l, i))}</em></button></li>`).join('');
   $('#steplist').querySelectorAll('button').forEach((b, i) => { const t = save.tips[`${id}-${i}`]?.[0]; if (t) b.children[1].append(el('small', 'tip', `Work on: ${t}`)); });
   if (!$('#steps').open) $('#steps').showModal();
 }
 function lessonEnd(l, st) { // stars, and what to work on from every step just played
-  const work = l.steps.map((s, i) => ({ s, i, st: save.steps[`${l.id}-${i}`] || 0, tips: save.tips[`${l.id}-${i}`] || [] })).filter(x => x.tips.length).sort((a, b) => a.st - b.st);
-  const list = [], seen = new Set(); for (let r = 0; r < 3; r++) for (const x of work) if (x.tips[r] && list.length < 4 && !seen.has(x.tips[r])) { seen.add(x.tips[r]); list.push({ ...x, t: x.tips[r] }); }
+  const all = l.steps.map((s, i) => ({ s, i, st: stepStars(l, i), tips: save.tips[`${l.id}-${i}`] || [] })), show = new Set();
+  for (let r = 0; r < 3; r++) for (const x of [...all].sort((a, b) => a.st - b.st)) if (x.tips[r] && show.size < 4) show.add(x.tips[r]);
   const nx = nextLesson(), more = nx !== l && !save.lessons[nx.id];
-  $('#lstars').innerHTML = stars(st); $('#ltitle').textContent = `Lesson ${LESSONS.indexOf(l) + 1} finished`; $('#lhead').textContent = list.length ? 'What to work on' : 'Nothing stood out to fix';
+  $('#lstars').innerHTML = stars(st); $('#ltitle').textContent = `Lesson ${LESSONS.indexOf(l) + 1} finished`; $('#lhead').textContent = show.size ? 'Each step, and what to work on' : 'Each step. Nothing stood out to fix';
   const ul = $('#lwork'); ul.textContent = '';
-  for (const x of list) { const li = el('li'), b = el('button', '', `Practise step ${x.i + 1}`); b.dataset.of = l.id; b.dataset.step = x.i; li.append(el('p', '', x.t), b); ul.append(li); }
-  if (!list.length) ul.append(el('li', '', 'Play it again with Names and Key hints turned off, or try the songs In time at a quicker tempo.'));
+  for (const x of all) {
+    const li = el('li'), top = el('div', 'top'), tips = x.tips.filter(t => show.delete(t)); top.innerHTML = `<b>${x.i + 1}</b><span>${stepName(x.s)}<small>${stepKind(x.s)}</small></span>${stars(x.st)}`; li.append(top);
+    for (const t of tips) li.append(el('p', '', t));
+    if (tips.length || !isRead(x.s) && x.st < 4) { const b = el('button', '', `Practise step ${x.i + 1}`); b.dataset.of = l.id; b.dataset.step = x.i; li.append(b); }
+    ul.append(li);
+  }
   $('#lnext').hidden = !more; $('#lnext').textContent = `Next: ${nx.title}`; $('#lnext').dataset.of = nx.id; $('#lnext').dataset.step = Math.max(0, firstLeft(nx));
   $('#lessonend').showModal();
 }
@@ -302,11 +312,11 @@ function card(s) {
 }
 function advance() {
   if (!L) return closePlayer();
-  markStep(L.l, L.i, 1); L.i++;
+  markStep(L.l, L.i, isRead(L.l.steps[L.i]) ? 5 : .5); L.i++; // a half means done, but not yet played right through for stars
   if (L.i >= L.l.steps.length) {
     const l = L.l, left = l.steps.filter((_, i) => !stepDone(l, i)).length;
     if (left) { quit(); pickStep(l.id); toast(left === 1 ? 'One step left to finish this lesson.' : `${left} steps left to finish this lesson.`); return; }
-    const b = l.steps.map((s, i) => (s.ex || s.song) && save.steps[`${l.id}-${i}`]).filter(Boolean), st = Math.max(1, Math.round(b.reduce((a, c) => a + c, 0) / (b.length || 1)));
+    const b = l.steps.map((s, i) => isRead(s) ? 0 : stepStars(l, i)).filter(n => n >= 1), st = Math.max(1, Math.round(b.reduce((a, c) => a + c, 0) / (b.length || 1)));
     save.lessons[l.id] = Math.max(save.lessons[l.id] || 0, st); persist(); quit(); lessonEnd(l, st); return;
   }
   step();
@@ -327,11 +337,11 @@ async function openDrill(kind) {
 // ---------- Tuning check ----------
 async function tuneUp() {
   save.input = 'mic'; Sound.on(true); if (!await micOn()) return; persist(); renderHome();
-  const d = $('#tune'), out = $('#tunetext'); out.textContent = 'Play the A above middle C and let it ring.'; d.showModal(); Mic.hear.tune = 0; const got = []; let seen = 0, top = -200;
+  const d = $('#tune'), out = $('#tunetext'); out.textContent = 'Play the A above middle C and let it ring.'; d.showModal(); Mic.hear.tune = 0; const got = []; let seen = 0, top = -200; const begun = performance.now();
   const go = () => {
     if (!d.open || !Mic.on) { Mic.stop(); return; } Mic.feed(); const m = Mic.hear.mono;
     $('#tunelvl').style.transform = `scaleX(${Mic.level})`;
-    top = Math.max(Mic.db, top - .05); if (seen++ % 15 === 0) $('#tunedb').textContent = `Loudest sound ${Math.round(top)} dB, quiet room ${Math.round(20 * Math.log10(Mic.hear.floor + 1e-7))} dB`;
+    top = Math.max(Mic.db, top - .05); if (seen++ % 15 === 0) $('#tunedb').textContent = `Loudest sound ${Math.round(top)} dB, quiet room ${Math.round(20 * Math.log10(Mic.hear.floor + 1e-7))} dB, listening ${Math.round(seen / Math.max(.1, (performance.now() - begun) / 1000))} times a second`;
     if (m && m.conf > .93) { const c = (m.midi - 69) * 100 + m.cents; if (Math.abs(c) < 90) got.push(c); else out.textContent = `I hear ${labelOf(m.midi)}. Look for the A above middle C.`; }
     if (got.length > 45) { got.sort((a, b) => a - b); save.tune = Math.round(got[got.length >> 1]); persist(); out.textContent = Math.abs(save.tune) < 8 ? 'I can hear you, and your piano is in tune.' : `I can hear you. Your piano is ${Math.abs(save.tune)} hundredths of a semitone ${save.tune < 0 ? 'low' : 'high'}, so I’ll listen for it there.`; Mic.stop(); return; }
     requestAnimationFrame(go);
