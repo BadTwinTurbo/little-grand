@@ -1,11 +1,13 @@
 // ---------- Listening: finds which notes are sounding ----------
-const FFT_N = 8192;
+const FFT_N = 8192, QUICK_N = 2048;
+const STRIKE = .6;
 const freqOf = m => 440 * 2 ** ((m - 69) / 12);
 class Hearing { // pure signal maths, no browser parts
   constructor(rate) {
     this.rate = rate; this.tune = 0; this.max = 0; this.rms = 0; this.floor = .0005; this.ref = .003; this.mono = null;
-    this.re = new Float32Array(FFT_N); this.im = new Float32Array(FFT_N); this.mag = new Float32Array(FFT_N / 2);
+    this.re = new Float32Array(FFT_N); this.im = new Float32Array(FFT_N); this.mag = new Float32Array(FFT_N / 4);
     this.hann = Float32Array.from({ length: FFT_N }, (_, i) => .5 - .5 * Math.cos(2 * Math.PI * i / FFT_N));
+    this.hannQ = Float32Array.from({ length: QUICK_N }, (_, i) => .5 - .5 * Math.cos(2 * Math.PI * i / QUICK_N));
     this.small = new Float32Array(2048);
   }
   feed(buf) {
@@ -17,31 +19,34 @@ class Hearing { // pure signal maths, no browser parts
     this.floor = this.rms < this.floor ? this.floor * .9 + this.rms * .1 : Math.min(.003, this.floor * 1.0004 + 1e-9);
     this.ref = Math.max(.0003, this.rms, this.ref * .9995);
     this.loud = this.rms > Math.max(.00004, this.floor * 1.5);
-    // sharpness of the last 21 ms: jumps when any hammer strikes
-    s = 0; for (let i = FFT_N - 1024; i < FFT_N; i++) { const d = buf[i] - buf[i - 1]; s += d * d; }
-    this.edge = Math.sqrt(s / 1024);
     this.mono = null;
     if (!this.loud) return;
     this.spectrum(); this.mono = this.single();
   }
-  spectrum() {
-    const { re, im, mag, hann, buf } = this, n = FFT_N;
+  // Loudness of each frequency in the last n samples, written into out
+  fft(n, hann, out) {
+    const { re, im, buf } = this, o = FFT_N - n;
     for (let i = 0, j = 0; i < n; i++) {
-      re[j] = buf[i] * hann[i]; im[j] = 0;
+      re[j] = buf[o + i] * hann[i]; im[j] = 0;
       let b = n >> 1; while (j & b) { j ^= b; b >>= 1; } j |= b;
     }
     for (let len = 2; len <= n; len <<= 1) {
       const a = -2 * Math.PI / len, wr = Math.cos(a), wi = Math.sin(a), h = len >> 1;
-      for (let i = 0; i < n; i += len) for (let k = 0, cr = 1, ci = 0; k < h; k++) {
-        const p = i + k, q = p + h, xr = re[q] * cr - im[q] * ci, xi = re[q] * ci + im[q] * cr;
-        re[q] = re[p] - xr; im[q] = im[p] - xi; re[p] += xr; im[p] += xi;
+      for (let k = 0, cr = 1, ci = 0; k < h; k++) {
+        for (let p = k; p < n; p += len) {
+          const q = p + h, xr = re[q] * cr - im[q] * ci, xi = re[q] * ci + im[q] * cr;
+          re[q] = re[p] - xr; im[q] = im[p] - xi; re[p] += xr; im[p] += xi;
+        }
         const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
       }
     }
-    this.max = 0;
-    const top = Math.min(n / 2, Math.ceil(4500 / this.rate * n));
-    for (let i = 0; i < n / 2; i++) { mag[i] = Math.hypot(re[i], im[i]); if (i > 8 && i < top && mag[i] > this.max) this.max = mag[i]; }
+    for (let i = 0; i < out.length; i++) out[i] = Math.sqrt(re[i] * re[i] + im[i] * im[i]);
   }
+  spectrum() {
+    const { mag } = this; this.fft(FFT_N, this.hann, mag); this.max = 0;
+    for (let i = 9, top = Math.min(FFT_N / 2, Math.ceil(4500 / this.rate * FFT_N)); i < top; i++) if (mag[i] > this.max) this.max = mag[i];
+  }
+  quick() { const out = new Float32Array(260); this.fft(QUICK_N, this.hannQ, out); return out; } // the last 43 ms only
   // Strength of a true spectral peak within ~45 cents of f, else 0
   peak(f) {
     const { mag, rate } = this, lo = Math.floor(f * .974 / rate * FFT_N), hi = Math.ceil(f * 1.0263 / rate * FFT_N);
@@ -90,60 +95,92 @@ class Hearing { // pure signal maths, no browser parts
     const exact = 69 + 12 * Math.log2(r / lag / 440) - this.tune / 100, midi = Math.round(exact);
     return { midi, cents: (exact - midi) * 100, conf: best };
   }
-  // Short-window energy of one pitch, body and brightness apart. Brightness fades first, so it shows a key struck again.
-  energy(midi) {
-    const n = 2048, o = FFT_N - n, f = freqOf(midi + this.tune / 100);
-    return [[1, 2], [3, 4, 5]].map(ks => {
-      let sum = 0;
-      for (const k of ks) {
-        const c = 2 * Math.cos(2 * Math.PI * f * k / this.rate); let a = 0, b = 0;
-        for (let i = 0; i < n; i++) { const s = this.buf[o + i] * this.hann[i * 4] + c * a - b; b = a; a = s; }
-        sum += Math.sqrt(Math.max(0, a * a + b * b - c * a * b));
-      }
-      return sum;
-    });
-  }
 }
-// Decides, frame by frame, which wanted notes were newly struck.
+// Decides, frame by frame, which wanted notes were newly struck, and which struck notes were wrong.
+// A strike makes all of a note's overtones jump together. When a held note wavers they drift apart, so it isn't one.
 class Judge {
-  constructor(h) { this.h = h; this.last = new Map(); this.held = new Map(); this.run = null; this.quiet = 0; this.recent = []; }
-  // want: midi numbers still needed. size: how many notes the moment has. Returns {hits, wrong}
-  step(now, want, size) {
-    const h = this.h, hits = [];
-    this.edges = (this.edges || []).filter(e => now - e.at < .16);
-    if (this.edges.length && h.edge > 1.08 * Math.max(...this.edges.map(e => e.v))) this.struck = now;
-    this.edges.push({ at: now, v: h.edge });
-    for (const [m, r] of this.last) {
-      if (now - r.at > .13) { r.now = h.energy(m); r.min = r.min.map((v, i) => Math.min(v, r.now[i])); }
+  constructor(h) { this.h = h; this.past = []; this.marks = new Map(); this.held = new Map(); this.run = null; this.recent = []; this.wrongAt = -9; }
+  rise(m) { // average jump of the overtones over the last tenth of a second, in doublings
+    let best = -9; for (const p of this.refs) best = Math.max(best, this.jump(m, p.mag)); return best;
+  }
+  jump(m, before) {
+    const { h, now } = this, f = freqOf(m + h.tune / 100) * QUICK_N / h.rate, eps = 60 * h.floor + .02 * h.ref * QUICK_N / 4;
+    let sum = 0, all = 0, oddSum = 0, odd = 0;
+    for (let k = 1, n = m < 52 ? 9 : 6; k <= n; k++) {
+      const c = Math.round(f * k * (1 + .0002 * k * k)); if (c > 256) break;
+      let a = 0, b = 0; for (let i = c - 1; i <= c + 1; i++) { a = Math.max(a, now[i]); b = Math.max(b, before[i]); }
+      if (a < eps && b < eps) continue;
+      const w = Math.sqrt(Math.max(a, b)), v = w * Math.max(-1.5, Math.min(2.5, Math.log2((a + eps) / (b + eps))));
+      all += w; sum += v; if (k % 2) { odd += w; oddSum += v; }
     }
-    if (!h.loud) { this.run = null; for (const [m, r] of this.last) if (now - r.at > .13) r.min = [0, 0]; return { hits, wrong: null }; }
+    // the note an octave up shares every even overtone, so the odd ones have to jump too
+    return all && odd ? Math.min(sum / all, oddSum / odd) : 0;
+  }
+  watch(t) { // notes the moment each pitch jumps
+    this.now = this.h.quick();
+    while (this.past.length && t - this.past[0].at > .13) this.past.shift();
+    this.refs = this.past.filter(p => t - p.at > .038).filter((_, i) => i % 2 === 0); this.past.push({ at: t, mag: this.now });
+    if (!this.refs.length) return;
+    for (let m = 36; m <= 88; m++) {
+      let k = this.marks.get(m); if (!k) this.marks.set(m, k = { strike: -9, used: -9, up: false, top: 0 });
+      const r = this.rise(m);
+      if (!k.up && r > STRIKE + Math.max(0, Math.min(.4, (m - 66) * .04))) // high notes waver more
+        { k.up = true; k.strike = t; k.top = r; } else if (k.up) { k.top = Math.max(k.top, r); if (r < .15) k.up = false; }
+    }
+  }
+  fresh(m, t) { const k = this.marks.get(m); return !!k && k.strike > k.used + .02 && t - k.strike < .6; }
+  use(m, t) { const k = this.marks.get(m); if (k) k.used = Math.max(k.strike, t - .02); }
+  // want: midi numbers still needed. size: how many notes the moment has. Returns {hits, wrong}
+  step(t, want, size) {
+    const h = this.h, hits = []; this.watch(t);
+    if (!h.loud) { this.run = null; this.held.clear(); return { hits, wrong: null }; }
     const mono = h.mono;
-    this.run = mono && this.run && this.run.midi === mono.midi ? { midi: mono.midi, n: this.run.n + 1, since: this.run.since } : mono ? { midi: mono.midi, n: 1, since: now } : null;
+    this.run = mono && this.run && this.run.midi === mono.midi ? { midi: mono.midi, n: this.run.n + 1, since: this.run.since } : mono ? { midi: mono.midi, n: 1, since: t } : null;
+    const lately = m => this.recent.some(r => r.m === m && t - r.at < 4);
     for (const m of want) {
-      const r = this.last.get(m);
-      if (r && now - r.at <= .13) continue;
-      if (r) { // still ringing from before? then ask for a fresh strike, unless it had clearly died away
-        const struck = now - (this.struck ?? -9) < .2, [lo, hi] = r.now.map((v, i) => (v - 4 * h.ref) / (r.min[i] + 1e-9));
-        if (!(lo > 4 || (struck && (lo > 1.3 || hi > 1.6)))) continue;
+      if (!this.fresh(m, t)) {
+        // No clear strike, but the tune has plainly moved to this note since the last one. Never used for a repeat.
+        const last = this.recent[this.recent.length - 1], moved = this.run && this.run.midi === m && mono.conf > .9 && this.run.n >= 4 && t - this.run.since > .06;
+        if (size === 1 && moved && last && last.m !== m && !this.recent.some(r => r.m === m && r.at > last.at - .05) && this.run.since > last.at + .02 && h.present(m)) hits.push(m);
+        this.held.delete(m); continue;
       }
-      if (size === 1 && !this.recent.includes(m - 12)) { // an octave too low sounds similar: look for its extra partials
+      if (size === 1 && !lately(m - 12)) { // an octave too low sounds similar: look for its extra partials
         const f = freqOf(m + h.tune / 100);
-        if (h.peak(f * 1.5) > .06 * h.max || h.peak(f / 2) > .1 * h.max) if (!this.recent.some(x => (x - m) % 12 && x < m + 8)) continue; else if (mono && mono.midi === m - 12) continue;
+        if (h.peak(f * 1.5) > .06 * h.max || h.peak(f / 2) > .1 * h.max) if (!this.recent.some(r => t - r.at < 4 && (r.m - m) % 12 && r.m < m + 8)) continue; else if (mono && mono.midi === m - 12) continue;
       }
       const alone = mono && mono.midi === m && this.run.n >= 2;
       // other notes are ringing: wait until the pitch has stood clear of the hammer noise
-      const here = h.present(m); if (!here) this.held.delete(m); else if (!this.held.has(m)) this.held.set(m, now);
-      const phantom = mono && mono.midi !== m && now - (this.struck ?? -9) < .3 &&
-        (this.recent.includes(mono.midi) || h.peak(freqOf(mono.midi + h.tune / 100)) < .06 * h.max);
-      const settled = here && now - this.held.get(m) > .06;
-      if (size === 1 ? alone || ((!mono || mono.conf < .88 || phantom) && settled) : alone || settled) { hits.push(m); this.held.delete(m); this.last.set(m, { at: now, min: [1e9, 1e9], now: [0, 0] }); this.recent.push(m); }
+      const here = h.present(m); if (!here) this.held.delete(m); else if (!this.held.has(m)) this.held.set(m, t);
+      const settled = here && t - this.held.get(m) > .06;
+      const phantom = mono && mono.midi !== m && (lately(mono.midi) && !this.fresh(mono.midi, t) || h.peak(freqOf(mono.midi + h.tune / 100)) < .06 * h.max);
+      if (size === 1 ? alone || ((!mono || mono.conf < .88 || phantom) && settled) : alone || settled) hits.push(m);
     }
-    for (const m of this.held.keys()) if (!want.includes(m)) this.held.delete(m);
-    this.recent = this.recent.slice(-8);
-    let wrong = null;
-    const off = m => m === this.run.midi || Math.abs(m - this.run.midi) % 12 === 0;
-    if (!hits.length && this.run && this.run.n >= 6 && !this.run.told && mono.conf > .92 && h.present(mono.midi) && h.peak(freqOf(mono.midi + h.tune / 100)) > .3 * h.max && !want.some(off) && !this.recent.some(off)) { this.told = this.told || {}; if (!(now - this.told[this.run.midi] < 1)) { wrong = this.run.midi; this.last.set(wrong, { at: now, min: [1e9, 1e9], now: [0, 0] }); } this.told[this.run.midi] = now; }
-    if (hits.length) this.told = {};
-    return { hits, wrong };
+    if (hits.length) {
+      const rest = want.filter(m => !hits.includes(m)); // the same strike must not count for anything that comes next
+      for (const [m, k] of this.marks) if (!rest.includes(m)) k.used = Math.max(k.used, t + .03);
+      for (const m of hits) { this.held.delete(m); this.recent.push({ m, at: t }); }
+    }
+    this.recent = this.recent.filter(r => t - r.at < 6).slice(-12);
+    return { hits, wrong: hits.length ? null : this.stray(t, want) };
+  }
+  stray(t, want) { // a clearly struck note that isn't asked for
+    const h = this.h; if (t - this.wrongAt < .25) return null;
+    const kin = (a, b) => (a - b) % 12 === 0 || [19, 28, 31, 34].includes(a - b); // b's overtones include a
+    let best = null; const under = [];
+    for (let m = 36; m <= 88; m++) {
+      if (!this.fresh(m, t) || t - this.marks.get(m).strike < .1 || t - this.marks.get(m).strike > .32 || !h.present(m)) continue;
+      if (under.some(u => kin(m, u))) continue; // only an overtone of a lower note
+      under.push(m);
+      if (this.recent.some(r => r.m === m && t - r.at < (r.bad ? .5 : .3))) continue; // the same press, already counted
+      if (want.some(w => kin(m, w) || kin(w, m)) || this.recent.some(r => t - r.at < 2.5 && r.m !== m && kin(m, r.m) && !(this.run && this.run.midi === m))) continue;
+      const single = this.run && this.run.midi === m && this.run.n >= 4 && h.mono.conf > .88;
+      const f = freqOf(m + h.tune / 100), a = h.peak(f) / h.max;
+      if (!(single ? a > .15 : a > .35 && this.marks.get(m).top > STRIKE * 1.5)) continue;
+      // neighbours smear into each other: keep the one that jumped the most
+      if (!best || (single ? 9 : this.marks.get(m).top) > best.top) best = { m, single, top: single ? 9 : this.marks.get(m).top };
+    }
+    if (!best) return null;
+    this.wrongAt = t; for (let m = best.m - 2; m <= best.m + 2; m++) if (best.single || !want.includes(m)) this.use(m, t); // one strike, one note
+    this.recent.push({ m: best.m, at: t, bad: true }); return best.m;
   }
 }

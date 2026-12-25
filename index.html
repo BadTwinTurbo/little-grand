@@ -48,7 +48,7 @@ ol,ul{list-style:none;margin:0;padding:0}:is(.unit,#steplist) button{display:fle
 #player>.piano{height:clamp(170px,34vh,330px);flex:none}
 #card{z-index:4;position:absolute;inset:54px 0 0;background:var(--bg);display:grid;grid-template-rows:minmax(0,1.2fr) auto;overflow:auto}.art{background:var(--pink);display:grid;grid-template-rows:minmax(0,1fr);place-items:center;padding:clamp(16px,4vw,48px);min-height:240px}#csheet{width:min(100%,820px);height:100%;background:var(--paper);border-radius:10px}#ckeys{width:min(100%,900px);height:min(100%,320px);border-top:7px solid var(--red)}
 .words{padding:clamp(22px,4vw,44px) max(4vw,16px);max-width:900px;width:100%;margin:auto}.words p{font-size:20px;margin:12px 0 22px;max-width:60ch;text-wrap:pretty}.words div,.row{display:flex;gap:10px}
-dialog{border:0;border-radius:16px;background:var(--bg);color:var(--ink);padding:clamp(22px,4vw,36px);width:min(560px,calc(100vw - 32px))}dialog::backdrop{background:#2a0509b8}dialog p{margin:10px 0 20px}dialog h2{font-size:30px}.row{margin-top:20px}#rstars svg{width:54px}
+dialog{border:0;border-radius:16px;background:var(--bg);color:var(--ink);padding:clamp(22px,4vw,36px);width:min(560px,calc(100vw - 32px))}dialog::backdrop{background:#2a0509b8}dialog p{margin:10px 0 20px}dialog h2{font-size:30px}.row{margin-top:20px}:is(#rstars,#lstars) svg{width:46px}
 #toast{position:fixed;z-index:20;left:50%;bottom:24px;transform:translateX(-50%);width:max-content;max-width:min(560px,calc(100vw - 32px));background:var(--ink);color:var(--bg);padding:14px 20px;border-radius:12px;font-weight:600}
 @media(max-width:700px){#player .show{display:none}.unit{grid-template-columns:minmax(0,1fr)}.show{margin-left:0}.tools{gap:6px 12px}.tools .seg button{padding:5px 9px;font-size:14px}.tools label span{font-size:13px}input[type=range]{width:90px}nav a{font-size:15px}.under button{padding-inline:10px;font-size:15px}:is(.unit,#steplist) button{gap:8px}}
 @media(max-height:520px){.show,#restart{display:none}.bar{min-height:46px}.paper{min-height:100px}#player>.piano{height:30vh}}
@@ -56,6 +56,9 @@ dialog{border:0;border-radius:16px;background:var(--bg);color:var(--ink);padding
 #install{background:var(--pink);padding-block:18px;font-size:18px;text-wrap:pretty}
 #steplist small{display:block;font-size:15px;opacity:.8}#steps{width:min(640px,calc(100vw - 32px));max-height:calc(100% - 32px);overflow:auto}#steps p{margin-bottom:12px}
 @media(max-width:700px){.bar{gap:10px;padding-inline:12px}.bar strong{font-size:15px}#dots button{width:34px}#dots b{width:28px;height:28px}}
+dialog{max-height:calc(100% - 32px);overflow:auto}dialog h3{font-size:19px;margin-bottom:8px}#lessonend h2{margin-bottom:18px}#lessonend{width:min(640px,calc(100vw - 32px))}
+.work li{background:var(--pink);border-radius:10px;padding:12px 16px;margin-top:8px;font-size:17px;line-height:1.4}.work p{margin:0 0 8px;text-wrap:pretty}.work button{background:var(--bg);border-color:transparent;font-size:15px}
+#steplist .tip{opacity:1;color:var(--bad);margin-top:3px;line-height:1.3}#steplist .next .tip{color:inherit}
 
 </style></head><body>
 <main id="home">
@@ -87,7 +90,8 @@ dialog{border:0;border-radius:16px;background:var(--bg);color:var(--ink);padding
 
 <dialog id="ask"><h2>What will you play on?</h2><p>You can change this at any time.</p><div class="pick"><button data-in="mic"><b>My real piano</b>Uses the microphone. Sound is checked on the iPad and never recorded.</button><button data-in="touch"><b>Keys on screen</b>Start right now, no piano needed.</button></div></dialog>
 <dialog id="steps"><h2 id="stitle"></h2><p>Pick any step. Finished ones are remembered.</p><ol id="steplist"></ol><div class="row"><button data-close>Close</button></div></dialog>
-<dialog id="result"><div id="rstars"></div><h2 id="rtitle"></h2><p id="rtext"></p><div class="row"><button id="ragain">Play again</button><button id="rnext" class="main">Next</button></div></dialog>
+<dialog id="result"><div id="rstars"></div><h2 id="rtitle"></h2><p id="rtext"></p><h3 id="rhead"></h3><ul id="rtips" class="work"></ul><div class="row"><button id="ragain">Play again</button><button id="rnext" class="main">Next</button></div></dialog>
+<dialog id="lessonend"><div id="lstars"></div><h2 id="ltitle"></h2><h3 id="lhead"></h3><ul id="lwork" class="work"></ul><div class="row"><button data-close>Done</button><button id="lnext" class="main"></button></div></dialog>
 <dialog id="tune"><h2>Can it hear you?</h2><p id="tunetext"></p><span class="meter"><i id="tunelvl"></i></span><small id="tunedb"></small><div class="row"><button data-close class="main">Done</button></div></dialog>
 <div id="toast" role="status" hidden></div>
 <script>
@@ -363,13 +367,15 @@ function eventsFor(sc, hands) {
 }
 
 // ---------- Listening: finds which notes are sounding ----------
-const FFT_N = 8192;
+const FFT_N = 8192, QUICK_N = 2048;
+const STRIKE = .6;
 const freqOf = m => 440 * 2 ** ((m - 69) / 12);
 class Hearing { // pure signal maths, no browser parts
   constructor(rate) {
     this.rate = rate; this.tune = 0; this.max = 0; this.rms = 0; this.floor = .0005; this.ref = .003; this.mono = null;
-    this.re = new Float32Array(FFT_N); this.im = new Float32Array(FFT_N); this.mag = new Float32Array(FFT_N / 2);
+    this.re = new Float32Array(FFT_N); this.im = new Float32Array(FFT_N); this.mag = new Float32Array(FFT_N / 4);
     this.hann = Float32Array.from({ length: FFT_N }, (_, i) => .5 - .5 * Math.cos(2 * Math.PI * i / FFT_N));
+    this.hannQ = Float32Array.from({ length: QUICK_N }, (_, i) => .5 - .5 * Math.cos(2 * Math.PI * i / QUICK_N));
     this.small = new Float32Array(2048);
   }
   feed(buf) {
@@ -381,31 +387,34 @@ class Hearing { // pure signal maths, no browser parts
     this.floor = this.rms < this.floor ? this.floor * .9 + this.rms * .1 : Math.min(.003, this.floor * 1.0004 + 1e-9);
     this.ref = Math.max(.0003, this.rms, this.ref * .9995);
     this.loud = this.rms > Math.max(.00004, this.floor * 1.5);
-    // sharpness of the last 21 ms: jumps when any hammer strikes
-    s = 0; for (let i = FFT_N - 1024; i < FFT_N; i++) { const d = buf[i] - buf[i - 1]; s += d * d; }
-    this.edge = Math.sqrt(s / 1024);
     this.mono = null;
     if (!this.loud) return;
     this.spectrum(); this.mono = this.single();
   }
-  spectrum() {
-    const { re, im, mag, hann, buf } = this, n = FFT_N;
+  // Loudness of each frequency in the last n samples, written into out
+  fft(n, hann, out) {
+    const { re, im, buf } = this, o = FFT_N - n;
     for (let i = 0, j = 0; i < n; i++) {
-      re[j] = buf[i] * hann[i]; im[j] = 0;
+      re[j] = buf[o + i] * hann[i]; im[j] = 0;
       let b = n >> 1; while (j & b) { j ^= b; b >>= 1; } j |= b;
     }
     for (let len = 2; len <= n; len <<= 1) {
       const a = -2 * Math.PI / len, wr = Math.cos(a), wi = Math.sin(a), h = len >> 1;
-      for (let i = 0; i < n; i += len) for (let k = 0, cr = 1, ci = 0; k < h; k++) {
-        const p = i + k, q = p + h, xr = re[q] * cr - im[q] * ci, xi = re[q] * ci + im[q] * cr;
-        re[q] = re[p] - xr; im[q] = im[p] - xi; re[p] += xr; im[p] += xi;
+      for (let k = 0, cr = 1, ci = 0; k < h; k++) {
+        for (let p = k; p < n; p += len) {
+          const q = p + h, xr = re[q] * cr - im[q] * ci, xi = re[q] * ci + im[q] * cr;
+          re[q] = re[p] - xr; im[q] = im[p] - xi; re[p] += xr; im[p] += xi;
+        }
         const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
       }
     }
-    this.max = 0;
-    const top = Math.min(n / 2, Math.ceil(4500 / this.rate * n));
-    for (let i = 0; i < n / 2; i++) { mag[i] = Math.hypot(re[i], im[i]); if (i > 8 && i < top && mag[i] > this.max) this.max = mag[i]; }
+    for (let i = 0; i < out.length; i++) out[i] = Math.sqrt(re[i] * re[i] + im[i] * im[i]);
   }
+  spectrum() {
+    const { mag } = this; this.fft(FFT_N, this.hann, mag); this.max = 0;
+    for (let i = 9, top = Math.min(FFT_N / 2, Math.ceil(4500 / this.rate * FFT_N)); i < top; i++) if (mag[i] > this.max) this.max = mag[i];
+  }
+  quick() { const out = new Float32Array(260); this.fft(QUICK_N, this.hannQ, out); return out; } // the last 43 ms only
   // Strength of a true spectral peak within ~45 cents of f, else 0
   peak(f) {
     const { mag, rate } = this, lo = Math.floor(f * .974 / rate * FFT_N), hi = Math.ceil(f * 1.0263 / rate * FFT_N);
@@ -454,61 +463,93 @@ class Hearing { // pure signal maths, no browser parts
     const exact = 69 + 12 * Math.log2(r / lag / 440) - this.tune / 100, midi = Math.round(exact);
     return { midi, cents: (exact - midi) * 100, conf: best };
   }
-  // Short-window energy of one pitch, body and brightness apart. Brightness fades first, so it shows a key struck again.
-  energy(midi) {
-    const n = 2048, o = FFT_N - n, f = freqOf(midi + this.tune / 100);
-    return [[1, 2], [3, 4, 5]].map(ks => {
-      let sum = 0;
-      for (const k of ks) {
-        const c = 2 * Math.cos(2 * Math.PI * f * k / this.rate); let a = 0, b = 0;
-        for (let i = 0; i < n; i++) { const s = this.buf[o + i] * this.hann[i * 4] + c * a - b; b = a; a = s; }
-        sum += Math.sqrt(Math.max(0, a * a + b * b - c * a * b));
-      }
-      return sum;
-    });
-  }
 }
-// Decides, frame by frame, which wanted notes were newly struck.
+// Decides, frame by frame, which wanted notes were newly struck, and which struck notes were wrong.
+// A strike makes all of a note's overtones jump together. When a held note wavers they drift apart, so it isn't one.
 class Judge {
-  constructor(h) { this.h = h; this.last = new Map(); this.held = new Map(); this.run = null; this.quiet = 0; this.recent = []; }
-  // want: midi numbers still needed. size: how many notes the moment has. Returns {hits, wrong}
-  step(now, want, size) {
-    const h = this.h, hits = [];
-    this.edges = (this.edges || []).filter(e => now - e.at < .16);
-    if (this.edges.length && h.edge > 1.08 * Math.max(...this.edges.map(e => e.v))) this.struck = now;
-    this.edges.push({ at: now, v: h.edge });
-    for (const [m, r] of this.last) {
-      if (now - r.at > .13) { r.now = h.energy(m); r.min = r.min.map((v, i) => Math.min(v, r.now[i])); }
+  constructor(h) { this.h = h; this.past = []; this.marks = new Map(); this.held = new Map(); this.run = null; this.recent = []; this.wrongAt = -9; }
+  rise(m) { // average jump of the overtones over the last tenth of a second, in doublings
+    let best = -9; for (const p of this.refs) best = Math.max(best, this.jump(m, p.mag)); return best;
+  }
+  jump(m, before) {
+    const { h, now } = this, f = freqOf(m + h.tune / 100) * QUICK_N / h.rate, eps = 60 * h.floor + .02 * h.ref * QUICK_N / 4;
+    let sum = 0, all = 0, oddSum = 0, odd = 0;
+    for (let k = 1, n = m < 52 ? 9 : 6; k <= n; k++) {
+      const c = Math.round(f * k * (1 + .0002 * k * k)); if (c > 256) break;
+      let a = 0, b = 0; for (let i = c - 1; i <= c + 1; i++) { a = Math.max(a, now[i]); b = Math.max(b, before[i]); }
+      if (a < eps && b < eps) continue;
+      const w = Math.sqrt(Math.max(a, b)), v = w * Math.max(-1.5, Math.min(2.5, Math.log2((a + eps) / (b + eps))));
+      all += w; sum += v; if (k % 2) { odd += w; oddSum += v; }
     }
-    if (!h.loud) { this.run = null; for (const [m, r] of this.last) if (now - r.at > .13) r.min = [0, 0]; return { hits, wrong: null }; }
+    // the note an octave up shares every even overtone, so the odd ones have to jump too
+    return all && odd ? Math.min(sum / all, oddSum / odd) : 0;
+  }
+  watch(t) { // notes the moment each pitch jumps
+    this.now = this.h.quick();
+    while (this.past.length && t - this.past[0].at > .13) this.past.shift();
+    this.refs = this.past.filter(p => t - p.at > .038).filter((_, i) => i % 2 === 0); this.past.push({ at: t, mag: this.now });
+    if (!this.refs.length) return;
+    for (let m = 36; m <= 88; m++) {
+      let k = this.marks.get(m); if (!k) this.marks.set(m, k = { strike: -9, used: -9, up: false, top: 0 });
+      const r = this.rise(m);
+      if (!k.up && r > STRIKE + Math.max(0, Math.min(.4, (m - 66) * .04))) // high notes waver more
+        { k.up = true; k.strike = t; k.top = r; } else if (k.up) { k.top = Math.max(k.top, r); if (r < .15) k.up = false; }
+    }
+  }
+  fresh(m, t) { const k = this.marks.get(m); return !!k && k.strike > k.used + .02 && t - k.strike < .6; }
+  use(m, t) { const k = this.marks.get(m); if (k) k.used = Math.max(k.strike, t - .02); }
+  // want: midi numbers still needed. size: how many notes the moment has. Returns {hits, wrong}
+  step(t, want, size) {
+    const h = this.h, hits = []; this.watch(t);
+    if (!h.loud) { this.run = null; this.held.clear(); return { hits, wrong: null }; }
     const mono = h.mono;
-    this.run = mono && this.run && this.run.midi === mono.midi ? { midi: mono.midi, n: this.run.n + 1, since: this.run.since } : mono ? { midi: mono.midi, n: 1, since: now } : null;
+    this.run = mono && this.run && this.run.midi === mono.midi ? { midi: mono.midi, n: this.run.n + 1, since: this.run.since } : mono ? { midi: mono.midi, n: 1, since: t } : null;
+    const lately = m => this.recent.some(r => r.m === m && t - r.at < 4);
     for (const m of want) {
-      const r = this.last.get(m);
-      if (r && now - r.at <= .13) continue;
-      if (r) { // still ringing from before? then ask for a fresh strike, unless it had clearly died away
-        const struck = now - (this.struck ?? -9) < .2, [lo, hi] = r.now.map((v, i) => (v - 4 * h.ref) / (r.min[i] + 1e-9));
-        if (!(lo > 4 || (struck && (lo > 1.3 || hi > 1.6)))) continue;
+      if (!this.fresh(m, t)) {
+        // No clear strike, but the tune has plainly moved to this note since the last one. Never used for a repeat.
+        const last = this.recent[this.recent.length - 1], moved = this.run && this.run.midi === m && mono.conf > .9 && this.run.n >= 4 && t - this.run.since > .06;
+        if (size === 1 && moved && last && last.m !== m && !this.recent.some(r => r.m === m && r.at > last.at - .05) && this.run.since > last.at + .02 && h.present(m)) hits.push(m);
+        this.held.delete(m); continue;
       }
-      if (size === 1 && !this.recent.includes(m - 12)) { // an octave too low sounds similar: look for its extra partials
+      if (size === 1 && !lately(m - 12)) { // an octave too low sounds similar: look for its extra partials
         const f = freqOf(m + h.tune / 100);
-        if (h.peak(f * 1.5) > .06 * h.max || h.peak(f / 2) > .1 * h.max) if (!this.recent.some(x => (x - m) % 12 && x < m + 8)) continue; else if (mono && mono.midi === m - 12) continue;
+        if (h.peak(f * 1.5) > .06 * h.max || h.peak(f / 2) > .1 * h.max) if (!this.recent.some(r => t - r.at < 4 && (r.m - m) % 12 && r.m < m + 8)) continue; else if (mono && mono.midi === m - 12) continue;
       }
       const alone = mono && mono.midi === m && this.run.n >= 2;
       // other notes are ringing: wait until the pitch has stood clear of the hammer noise
-      const here = h.present(m); if (!here) this.held.delete(m); else if (!this.held.has(m)) this.held.set(m, now);
-      const phantom = mono && mono.midi !== m && now - (this.struck ?? -9) < .3 &&
-        (this.recent.includes(mono.midi) || h.peak(freqOf(mono.midi + h.tune / 100)) < .06 * h.max);
-      const settled = here && now - this.held.get(m) > .06;
-      if (size === 1 ? alone || ((!mono || mono.conf < .88 || phantom) && settled) : alone || settled) { hits.push(m); this.held.delete(m); this.last.set(m, { at: now, min: [1e9, 1e9], now: [0, 0] }); this.recent.push(m); }
+      const here = h.present(m); if (!here) this.held.delete(m); else if (!this.held.has(m)) this.held.set(m, t);
+      const settled = here && t - this.held.get(m) > .06;
+      const phantom = mono && mono.midi !== m && (lately(mono.midi) && !this.fresh(mono.midi, t) || h.peak(freqOf(mono.midi + h.tune / 100)) < .06 * h.max);
+      if (size === 1 ? alone || ((!mono || mono.conf < .88 || phantom) && settled) : alone || settled) hits.push(m);
     }
-    for (const m of this.held.keys()) if (!want.includes(m)) this.held.delete(m);
-    this.recent = this.recent.slice(-8);
-    let wrong = null;
-    const off = m => m === this.run.midi || Math.abs(m - this.run.midi) % 12 === 0;
-    if (!hits.length && this.run && this.run.n >= 6 && !this.run.told && mono.conf > .92 && h.present(mono.midi) && h.peak(freqOf(mono.midi + h.tune / 100)) > .3 * h.max && !want.some(off) && !this.recent.some(off)) { this.told = this.told || {}; if (!(now - this.told[this.run.midi] < 1)) { wrong = this.run.midi; this.last.set(wrong, { at: now, min: [1e9, 1e9], now: [0, 0] }); } this.told[this.run.midi] = now; }
-    if (hits.length) this.told = {};
-    return { hits, wrong };
+    if (hits.length) {
+      const rest = want.filter(m => !hits.includes(m)); // the same strike must not count for anything that comes next
+      for (const [m, k] of this.marks) if (!rest.includes(m)) k.used = Math.max(k.used, t + .03);
+      for (const m of hits) { this.held.delete(m); this.recent.push({ m, at: t }); }
+    }
+    this.recent = this.recent.filter(r => t - r.at < 6).slice(-12);
+    return { hits, wrong: hits.length ? null : this.stray(t, want) };
+  }
+  stray(t, want) { // a clearly struck note that isn't asked for
+    const h = this.h; if (t - this.wrongAt < .25) return null;
+    const kin = (a, b) => (a - b) % 12 === 0 || [19, 28, 31, 34].includes(a - b); // b's overtones include a
+    let best = null; const under = [];
+    for (let m = 36; m <= 88; m++) {
+      if (!this.fresh(m, t) || t - this.marks.get(m).strike < .1 || t - this.marks.get(m).strike > .32 || !h.present(m)) continue;
+      if (under.some(u => kin(m, u))) continue; // only an overtone of a lower note
+      under.push(m);
+      if (this.recent.some(r => r.m === m && t - r.at < (r.bad ? .5 : .3))) continue; // the same press, already counted
+      if (want.some(w => kin(m, w) || kin(w, m)) || this.recent.some(r => t - r.at < 2.5 && r.m !== m && kin(m, r.m) && !(this.run && this.run.midi === m))) continue;
+      const single = this.run && this.run.midi === m && this.run.n >= 4 && h.mono.conf > .88;
+      const f = freqOf(m + h.tune / 100), a = h.peak(f) / h.max;
+      if (!(single ? a > .15 : a > .35 && this.marks.get(m).top > STRIKE * 1.5)) continue;
+      // neighbours smear into each other: keep the one that jumped the most
+      if (!best || (single ? 9 : this.marks.get(m).top) > best.top) best = { m, single, top: single ? 9 : this.marks.get(m).top };
+    }
+    if (!best) return null;
+    this.wrongAt = t; for (let m = best.m - 2; m <= best.m + 2; m++) if (best.single || !want.includes(m)) this.use(m, t); // one strike, one note
+    this.recent.push({ m: best.m, at: t, bad: true }); return best.m;
   }
 }
 
@@ -566,7 +607,7 @@ function drawSheet(cv, sc, o) {
       const group = it.beam && it.beam.items.length > 1 ? it.beam : null;
       const pool = group ? group.items.flatMap(i => i.notes.map(n => n.step)) : steps, mid = low[h] + 4;
       const up = Math.max(...pool) - mid <= mid - Math.min(...pool);
-      const color = n => { const s = o.state ? o.state(n) : ''; return s === 'hit' ? col.hit : s === 'miss' ? col.miss : col[h]; };
+      const color = n => { const s = o.state ? o.state(n) : ''; return s === 'hit' ? col.hit : s === 'slip' ? col.slip : s === 'miss' ? col.miss : col[h]; };
       c.fillStyle = c.strokeStyle = col.staff;
       for (let s = low[h] - 2; s >= lo; s -= 2) c.fillRect(x - 1.05 * sp, y(h, s) - .8, 2.1 * sp, 1.6);
       for (let s = low[h] + 10; s <= hi; s += 2) c.fillRect(x - 1.05 * sp, y(h, s) - .8, 2.1 * sp, 1.6);
@@ -725,15 +766,22 @@ const Mic = {
 // ---------- Saved progress ----------
 const $ = s => document.querySelector(s), el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
-let save = { lessons: {}, steps: {}, songs: {}, days: {}, input: '', names: true, fingers: true, guide: true, tune: 0 };
+let save = { v: 0, lessons: {}, steps: {}, songs: {}, tips: {}, days: {}, input: '', names: true, fingers: true, guide: true, tune: 0 };
 try { save = { ...save, ...JSON.parse(localStorage.getItem('little-grand') || '{}') }; } catch {}
+// Version 1 scored out of three stars. Bring those up to five, once.
+const isPlay = k => { const [id, i] = k.split('-'), s = COURSE.flatMap(u => u.lessons).find(l => l.id === id)?.steps[i]; return !!s && !!(s.ex || s.song); };
+function toFive(o) {
+  const up = (m, only) => Object.fromEntries(Object.entries(m || {}).map(([k, n]) => [k, only && !isPlay(k) ? n : [0, 2, 4, 5][n] ?? n]));
+  return (o.v || 0) >= 2 ? o : { ...o, v: 2, lessons: up(o.lessons), songs: up(o.songs), steps: up(o.steps, true) };
+}
+save = toFive(save);
 let cloud = null, cloudReady = false, cloudBusy = false, cloudDirty = false;
 const maxMerge = (a = {}, b = {}) => { const o = { ...a }; for (const k in b) o[k] = Math.max(o[k] || 0, +b[k] || 0); return o; };
 function persist() { try { localStorage.setItem('little-grand', JSON.stringify(save)); } catch {} cloudDirty = true; pushCloud(); }
 async function pushCloud() {
   if (!cloudReady || cloudBusy || !cloudDirty) return;
   cloudBusy = true; cloudDirty = false;
-  try { await cloud.set({ lessons: save.lessons, steps: save.steps, songs: save.songs, days: save.days }); } catch { cloudDirty = true; }
+  try { await cloud.set({ v: 2, tips: save.tips, lessons: save.lessons, steps: save.steps, songs: save.songs, days: save.days }); } catch { cloudDirty = true; }
   cloudBusy = false; if (cloudDirty) setTimeout(pushCloud, 15000);
 }
 async function openCloud() {
@@ -742,7 +790,7 @@ async function openCloud() {
     if (!db || !user) return;
     cloud = db.doc(`data/users/${await user.id()}/progress`);
     const got = await cloud.get(); if (got.metadata?.fromCache) { setTimeout(openCloud, 15000); return; }
-    const d = got.exists ? got.data() : {};
+    const d = got.exists ? toFive(got.data()) : {}; save.tips = { ...d.tips, ...save.tips };
     for (const k of ['lessons', 'steps', 'songs', 'days']) save[k] = maxMerge(d[k], save[k]);
     cloudReady = true; persist(); renderHome();
   } catch { setTimeout(openCloud, 30000); }
@@ -768,7 +816,7 @@ async function keepOffline() {
 
 // ---------- Home ----------
 const star = on => `<svg viewBox="0 0 24 24" class="${on ? 'on' : ''}" aria-hidden="true"><path d="M12 2.6l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.2 1.2-6.5L2.5 9.5l6.6-.9z"/></svg>`;
-const stars = n => `<span class="stars" role="img" aria-label="${n} of 3 stars">${[1, 2, 3].map(i => star(i <= n)).join('')}</span>`;
+const stars = n => `<span class="stars" role="img" aria-label="${n} of 5 stars">${[1, 2, 3, 4, 5].map(i => star(i <= n)).join('')}</span>`;
 let level = 0;
 function renderHome() {
   const nx = nextLesson(), started = Object.keys(save.lessons).length;
@@ -810,7 +858,7 @@ const askInput = () => new Promise(res => {
 
 // ---------- Player ----------
 const P = { on: false };
-const palette = () => ({ ink: css('--ink'), soft: css('--soft'), staff: css('--staff'), paper: css('--paper'), now: css('--now'), hit: css('--hit'), miss: css('--miss'), R: css('--right'), L: css('--left'), font: getComputedStyle(document.body).fontFamily });
+const palette = () => ({ ink: css('--ink'), soft: css('--soft'), staff: css('--staff'), paper: css('--paper'), now: css('--now'), hit: css('--hit'), slip: css('--bad'), miss: css('--miss'), R: css('--right'), L: css('--left'), font: getComputedStyle(document.body).fontFamily });
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { P.col = palette(); });
 new MutationObserver(() => { P.col = palette(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
@@ -829,7 +877,7 @@ function openPlayer(src, o) { // o: {hands, timed, title, tip, done(result), qui
 }
 function reset(from = 0) {
   Sound.hush(); P.evs = eventsFor(P.sc, P.hands); P.i = Math.max(0, P.evs.findIndex(e => e.beat >= from - 1e-6)); P.first = P.i;
-  P.pos = P.evs[P.i].beat; P.run = false; P.demo = false; P.over = false; P.wrong = 0; P.hits = 0; P.ringing = P.pos; P.state = new Map(); P.began = null; P.sched = [];
+  P.pos = P.evs[P.i].beat; P.run = false; P.demo = false; P.over = false; P.wrong = 0; P.hits = 0; P.log = []; P.late = []; P.times = []; P.slips = new Set(); P.ringing = P.pos; P.state = new Map(); P.began = null; P.sched = [];
   if (Mic.judge) Mic.judge = new Judge(Mic.hear);
   controls();
   say(P.o.tip || (P.timed ? 'Press Start. You get one bar of clicks first.' : 'Press Start, then play the first note. The music waits for you.'));
@@ -867,20 +915,54 @@ function noteOn(m, via) {
     const b = P.pos - (via === 'mic' ? .1 / P.spb : 0), win = Math.min(.45, .3 / P.spb * 1);
     let best = null;
     for (const ev of P.evs) { const d = Math.abs(ev.beat - b); if (d > win) continue; const n = ev.notes.find(n => n.midi === m && !stateOf(n.nt)); if (n && (!best || d < best.d)) best = { d, n, late: b - ev.beat }; }
-    if (best) { P.state.set(best.n.nt, 'hit'); P.hits++; P.keys.flash(m, 'good'); say(best.d * P.spb < .11 ? 'On the beat' : best.late > 0 ? 'A little late' : 'A little early', 'good'); }
-    else if (P.pos > P.began - win) { P.wrong++; P.keys.flash(m, 'bad'); }
+    if (best) { P.state.set(best.n.nt, 'hit'); P.hits++; P.late.push(best.late * P.spb); P.keys.flash(m, 'good'); say(best.d * P.spb < .11 ? 'On the beat' : best.late > 0 ? 'A little late' : 'A little early', 'good'); }
+    else if (P.pos > P.began - win) {
+      // the right note, only very early or late, already costs a missed note: don't charge for it twice
+      if (P.evs.some(ev => Math.abs(ev.beat - b) * P.spb < .9 && ev.notes.some(n => n.midi === m && stateOf(n.nt) !== 'hit'))) return;
+      const near = P.evs.reduce((x, y) => Math.abs(y.beat - b) < Math.abs(x.beat - b) ? y : x);
+      P.wrong++; P.keys.flash(m, 'bad'); slip(near, m); say(`That was ${labelOf(m)}`, 'bad');
+    }
     return;
   }
   const ev = P.evs[P.i]; if (!ev) return;
   const ns = ev.notes.filter(n => n.midi === m && !stateOf(n.nt));
   if (ns.length) {
-    ns.forEach(n => P.state.set(n.nt, 'hit')); P.hits += ns.length; P.keys.flash(m, 'good');
-    if (!need(ev).length) { P.i++; if (P.i % 8 === 0) say('Good, keep going', 'good'); if (P.i >= P.evs.length) setTimeout(finish, 700); }
+    ns.forEach(n => P.state.set(n.nt, P.slips.has(n) ? 'slip' : 'hit')); P.hits += ns.length; P.keys.flash(m, 'good');
+    if (!need(ev).length) { P.times[P.i] = performance.now() / 1000; P.i++; if (P.i % 8 === 0) say('Good, keep going', 'good'); if (P.i >= P.evs.length) setTimeout(finish, 700); }
   } else if (!ev.notes.some(n => n.midi === m)) {
-    P.wrong++; P.keys.flash(m, 'bad', 420);
+    P.wrong++; P.keys.flash(m, 'bad', 420); slip(ev, m);
     const w = need(ev).sort((a, b) => a.midi - b.midi)[0];
     if (w) say(m === w.midi - 12 || m === w.midi + 12 ? `Right note, wrong place: play ${w.nt.label} one octave ${m < w.midi ? 'higher' : 'lower'}` : `That was ${labelOf(m)}. Look for ${w.nt.label}, ${m < w.midi ? 'to the right' : 'to the left'}`, 'bad');
   }
+}
+// Remember what went wrong and where, for the marks on the music and the advice afterwards.
+function slip(ev, m) {
+  const n = ev.notes.filter(n => !stateOf(n.nt) || P.timed).sort((a, b) => Math.abs(a.midi - m) - Math.abs(b.midi - m))[0]; if (!n) return;
+  P.slips.add(n); P.log.push({ want: n.nt.label, midi: n.midi, got: labelOf(m), gm: m, bar: n.it.bar + 1, hand: n.it.hand });
+}
+const most = (list, key) => { const c = new Map(); for (const x of list) { const k = key(x); if (!c.has(k)) c.set(k, []); c.get(k).push(x); } return [...c.values()].sort((a, b) => b.length - a.length)[0] || []; };
+const times = n => n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`;
+function coach() { // up to three things to work on, most useful first
+  const out = [], all = P.evs.filter(e => e.beat >= P.began - 1e-6), notes = all.flatMap(e => e.notes), hand = { R: 'right', L: 'left' };
+  const missed = P.timed ? notes.filter(n => stateOf(n.nt) === 'miss') : [];
+  const mix = most(P.log, x => x.want + x.got);
+  if (mix.length) { const x = mix[0]; out.push(`${mix.length > 1 ? `Tell ${x.want} and ${x.got} apart. You played ${x.got} where the music has ${x.want} ${times(mix.length)}, first in bar ${x.bar}.` : `In bar ${x.bar} you played ${x.got}, but the music has ${x.want}.`} ${x.want} is ${x.gm > x.midi ? 'to the left of' : 'to the right of'} where you landed.`); }
+  const spots = [...P.log.map(x => x.bar), ...missed.map(n => n.it.bar + 1)], worst = most(spots, x => x);
+  const swamped = missed.length > notes.length * .3;
+  if (!swamped && worst.length > 1 && (!mix.length || worst.length > mix.length)) out.push(`Bar ${worst[0]} was the hardest part, with ${worst.length} slips. Use the Bar buttons to go to it, and repeat just that bar slowly.`);
+  if (P.hands === 'B') {
+    const rate = h => { const t = notes.filter(n => n.it.hand === h).length; return t ? (P.log.filter(x => x.hand === h).length + missed.filter(n => n.it.hand === h).length) / t : 0; }, r = rate('R'), l = rate('L');
+    if (Math.max(r, l) > .08 && Math.max(r, l) > 1.6 * Math.min(r, l)) { const h = l > r ? 'L' : 'R'; out.push(`Your ${hand[h]} hand needs more time. Practise it by itself, then put both hands back together.`); }
+  }
+  if (P.timed) {
+    if (P.late.length > 5) { const a = P.late.reduce((x, y) => x + y, 0) / P.late.length; if (Math.abs(a) > .085) out.push(a > 0 ? 'You were often a little behind the beat. Look one note ahead, so your finger is ready before the click.' : 'You were often ahead of the beat. Count aloud with the clicks and hold long notes for their full length.'); }
+    if (missed.length > notes.length * .2) out.unshift(`Too many notes went by to keep up (${missed.length} of ${notes.length}). Bring the tempo down until you catch nearly all of them, then speed up a little at a time.`);
+  } else {
+    const gaps = []; for (let i = P.first + 1; i < P.evs.length; i++) if (P.times[i] && P.times[i - 1]) gaps.push({ i, pace: (P.times[i] - P.times[i - 1]) / Math.max(.5, P.evs[i].beat - P.evs[i - 1].beat), wait: P.times[i] - P.times[i - 1] });
+    const mid = gaps.map(g => g.pace).sort((a, b) => a - b)[gaps.length >> 1], slow = gaps.filter(g => g.pace > 2.4 * mid && g.wait > 1.5 && !P.evs[g.i].notes.some(n => P.slips.has(n))).sort((a, b) => b.wait - a.wait)[0];
+    if (slow) { const n = P.evs[slow.i].notes[0]; out.push(`You stopped to find ${n.nt.label} in bar ${n.it.bar + 1}. Go back and forth between it and the note before, until your hand knows the way.`); }
+  }
+  return out.slice(0, 3);
 }
 let lastT = 0;
 function frame(ts) {
@@ -916,7 +998,7 @@ function frame(ts) {
         want = near ? need(near).map(n => n.midi) : []; size = near ? near.notes.length : 1;
       } else { const ev = P.evs[P.i]; want = need(ev).map(n => n.midi); size = ev ? ev.notes.length : 1; }
       const r = Mic.judge.step(performance.now() / 1000, [...new Set(want)], size);
-      r.hits.forEach(x => noteOn(x, 'mic')); if (r.wrong && (P.timed || P.i < P.evs.length)) { if (!P.timed) noteOn(r.wrong, 'mic'); }
+      r.hits.forEach(x => noteOn(x, 'mic')); if (r.wrong && (P.timed || P.i < P.evs.length)) { noteOn(r.wrong, 'mic'); }
     }
   }
   const ev = P.timed ? P.evs.find(e => e.beat > P.pos - .3 && need(e).length) : P.evs[P.i];
@@ -926,13 +1008,14 @@ function frame(ts) {
 }
 function finish() {
   if (P.over || !P.on || !P.run) return; P.over = true; P.run = false; controls();
-  const total = P.evs.filter(e => e.beat >= P.began - 1e-6).reduce((n, e) => n + e.notes.length, 0), score = P.timed ? Math.max(0, P.hits - P.wrong * .25) / total : total / (total + P.wrong);
-  const whole = P.first === 0 && P.began < 1e-6 + P.evs[0].beat, cut = P.timed ? [.5, .72, .9] : [0, .8, .94], st = cut.filter(c => score >= c).length;
-  P.o.done && whole && P.o.done(st, P); persist();
-  const pct = Math.round(P.timed ? P.hits / total * 100 : score * 100);
+  const total = P.evs.filter(e => e.beat >= P.began - 1e-6).reduce((n, e) => n + e.notes.length, 0), clean = total - P.slips.size, score = P.timed ? Math.max(0, P.hits - P.wrong * .5) / total : clean / total;
+  const whole = P.first === 0 && P.began < 1e-6 + P.evs[0].beat, cut = P.timed ? [0, .5, .7, .85, .95] : [0, .6, .78, .9, .97], st = cut.filter(c => score >= c).length, tips = coach();
+  P.o.done && whole && P.o.done(st, tips); persist();
   $('#rstars').innerHTML = stars(st);
-  $('#rtitle').textContent = st === 3 ? 'Beautifully played' : st === 2 ? 'Nicely done' : st === 1 ? 'You got through it' : 'Try it a little slower';
-  $('#rtext').textContent = P.timed ? `You caught ${P.hits} of ${total} notes (${pct}%) at ${Math.round(P.src.bpm * P.rate)} beats a minute.${st < 2 ? ' Slow the tempo down and go again.' : P.rate < 1 && st === 3 ? ' Try it a bit faster.' : ''}` : P.wrong ? `${pct}% accurate, with ${P.wrong} stray ${P.wrong === 1 ? 'note' : 'notes'}.` : 'Every note right.';
+  $('#rtitle').textContent = ['', 'You got through it', 'Getting there', 'Good work', 'Very good', 'Beautifully played'][st];
+  $('#rtext').textContent = P.timed ? `You caught ${P.hits} of ${total} notes at ${Math.round(P.src.bpm * P.rate)} beats a minute${P.wrong ? `, with ${P.wrong} wrong ${P.wrong === 1 ? 'note' : 'notes'}` : ''}.` : clean < total ? `${clean} of ${total} notes right first time. The ones you corrected are red on the music.` : save.input === 'mic' ? `All ${total} notes played, and no wrong ones heard.` : `All ${total} notes right first time.`;
+  $('#rhead').textContent = tips.length ? 'What to work on' : 'Next step';
+  $('#rtips').textContent = ''; for (const t of tips.length ? tips : [st < 5 ? 'Play it once more, a little slower, and aim for every note first time.' : !P.timed ? 'Now play it In time, with the tempo turned down to start.' : P.rate < 1 ? 'Clean and steady. Raise the tempo a little.' : save.guide ? 'Turn off Key hints and read it from the music alone.' : 'You have this one. Try something new.']) $('#rtips').append(el('li', '', t));
   $('#rnext').textContent = P.o.next || 'Done'; $('#result').showModal();
 }
 function closePlayer() { P.on = false; P.run = P.demo = false; Sound.hush(); Mic.stop(); if ($('#result').open) $('#result').close(); $('#player').hidden = true; persist(); renderHome(); }
@@ -945,10 +1028,22 @@ function pickStep(id) { // the list of steps in one lesson
   const l = LESSONS.find(x => x.id === id), at = firstLeft(l);
   $('#stitle').textContent = `Lesson ${LESSONS.indexOf(l) + 1}: ${l.title}`;
   $('#steplist').innerHTML = l.steps.map((s, i) => `<li><button data-of="${id}" data-step="${i}" class="${i === at ? 'next' : ''}"><b>${i + 1}</b><span>${stepName(s)}<small>${stepKind(s)}</small></span>${stepDone(l, i) ? (s.ex || s.song) && save.steps[`${id}-${i}`] ? stars(save.steps[`${id}-${i}`]) : '<i>Done</i>' : i === at ? `<i>${i ? 'Continue' : 'Start'}</i>` : ''}</button></li>`).join('');
+  $('#steplist').querySelectorAll('button').forEach((b, i) => { const t = save.tips[`${id}-${i}`]?.[0]; if (t) b.children[1].append(el('small', 'tip', `Work on: ${t}`)); });
   if (!$('#steps').open) $('#steps').showModal();
 }
+function lessonEnd(l, st) { // stars, and what to work on from every step just played
+  const work = l.steps.map((s, i) => ({ s, i, st: save.steps[`${l.id}-${i}`] || 0, tips: save.tips[`${l.id}-${i}`] || [] })).filter(x => x.tips.length).sort((a, b) => a.st - b.st);
+  const list = [], seen = new Set(); for (let r = 0; r < 3; r++) for (const x of work) if (x.tips[r] && list.length < 4 && !seen.has(x.tips[r])) { seen.add(x.tips[r]); list.push({ ...x, t: x.tips[r] }); }
+  const nx = nextLesson(), more = nx !== l && !save.lessons[nx.id];
+  $('#lstars').innerHTML = stars(st); $('#ltitle').textContent = `Lesson ${LESSONS.indexOf(l) + 1} finished`; $('#lhead').textContent = list.length ? 'What to work on' : 'Nothing stood out to fix';
+  const ul = $('#lwork'); ul.textContent = '';
+  for (const x of list) { const li = el('li'), b = el('button', '', `Practise step ${x.i + 1}`); b.dataset.of = l.id; b.dataset.step = x.i; li.append(el('p', '', x.t), b); ul.append(li); }
+  if (!list.length) ul.append(el('li', '', 'Play it again with Names and Key hints turned off, or try the songs In time at a quicker tempo.'));
+  $('#lnext').hidden = !more; $('#lnext').textContent = `Next: ${nx.title}`; $('#lnext').dataset.of = nx.id; $('#lnext').dataset.step = Math.max(0, firstLeft(nx));
+  $('#lessonend').showModal();
+}
 async function openLesson(id, i) {
-  if ($('#steps').open) $('#steps').close();
+  for (const d of ['#steps', '#lessonend']) if ($(d).open) $(d).close();
   await askInput(); const l = LESSONS.find(x => x.id === id);
   L = { l, i: i ?? Math.max(0, firstLeft(l)) }; document.body.classList.add('busy'); step();
 }
@@ -958,7 +1053,7 @@ function step() {
   const last = L.i === L.l.steps.length - 1;
   if (!s.ex && !s.song) { P.on = false; Sound.hush(); return card(s, n); }
   const src = s.ex || songOf(s.song), hn = { R: ', right hand', L: ', left hand', B: ', both hands' }[s.hands] || '';
-  openPlayer(src, { hands: s.hands, timed: s.timed, title: s.ex ? s.h : src.title + hn, next: last ? 'Finish lesson' : 'Next', done: st => { markStep(L.l, L.i, st); if (s.song) save.songs[s.song] = Math.max(save.songs[s.song] || 0, s.hands === 'B' || !src.L ? st : Math.min(st, 1)); } });
+  openPlayer(src, { hands: s.hands, timed: s.timed, title: s.ex ? s.h : src.title + hn, next: last ? 'Finish lesson' : 'Next', done: (st, tips) => { save.tips[`${L.l.id}-${L.i}`] = tips; markStep(L.l, L.i, st); if (s.song) save.songs[s.song] = Math.max(save.songs[s.song] || 0, s.hands === 'B' || !src.L ? st : Math.min(st, 3)); } });
 }
 function card(s) {
   $('#player').hidden = false; $('#card').hidden = false; $('#ptitle').textContent = L.l.title; $('#ch').textContent = s.h; $('#cp').textContent = s.p;
@@ -977,12 +1072,12 @@ function advance() {
     const l = L.l, left = l.steps.filter((_, i) => !stepDone(l, i)).length;
     if (left) { quit(); pickStep(l.id); toast(left === 1 ? 'One step left to finish this lesson.' : `${left} steps left to finish this lesson.`); return; }
     const b = l.steps.map((s, i) => (s.ex || s.song) && save.steps[`${l.id}-${i}`]).filter(Boolean), st = Math.max(1, Math.round(b.reduce((a, c) => a + c, 0) / (b.length || 1)));
-    save.lessons[L.l.id] = Math.max(save.lessons[L.l.id] || 0, st); const done = L.l.title; quit(); toast(`${done}: finished. Next up is ${nextLesson().title}.`); return;
+    save.lessons[l.id] = Math.max(save.lessons[l.id] || 0, st); persist(); quit(); lessonEnd(l, st); return;
   }
   step();
 }
 function quit() { L = null; document.body.classList.remove('busy'); closePlayer(); }
-async function openSong(id) { await askInput(); document.body.classList.add('busy'); $('#dots').textContent = ''; const s = songOf(id); openPlayer(s, { hands: 'R', done: (st, p) => { const v = p.hands === 'B' || !s.L ? st : Math.min(st, 1); save.songs[id] = Math.max(save.songs[id] || 0, v); } }); }
+async function openSong(id) { await askInput(); document.body.classList.add('busy'); $('#dots').textContent = ''; const s = songOf(id); openPlayer(s, { hands: 'R', done: st => { const v = P.hands === 'B' || !s.L ? st : Math.min(st, 3); save.songs[id] = Math.max(save.songs[id] || 0, v); } }); }
 
 // ---------- Sight reading: a fresh line of music each time ----------
 async function openDrill(kind) {

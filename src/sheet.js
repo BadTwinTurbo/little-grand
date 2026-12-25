@@ -52,7 +52,7 @@ function drawSheet(cv, sc, o) {
       const group = it.beam && it.beam.items.length > 1 ? it.beam : null;
       const pool = group ? group.items.flatMap(i => i.notes.map(n => n.step)) : steps, mid = low[h] + 4;
       const up = Math.max(...pool) - mid <= mid - Math.min(...pool);
-      const color = n => { const s = o.state ? o.state(n) : ''; return s === 'hit' ? col.hit : s === 'miss' ? col.miss : col[h]; };
+      const color = n => { const s = o.state ? o.state(n) : ''; return s === 'hit' ? col.hit : s === 'slip' ? col.slip : s === 'miss' ? col.miss : col[h]; };
       c.fillStyle = c.strokeStyle = col.staff;
       for (let s = low[h] - 2; s >= lo; s -= 2) c.fillRect(x - 1.05 * sp, y(h, s) - .8, 2.1 * sp, 1.6);
       for (let s = low[h] + 10; s <= hi; s += 2) c.fillRect(x - 1.05 * sp, y(h, s) - .8, 2.1 * sp, 1.6);
