@@ -1,7 +1,7 @@
 // ---------- Saved progress ----------
 const $ = s => document.querySelector(s), el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
-let save = { lessons: {}, songs: {}, days: {}, input: '', names: true, fingers: true, guide: true, tune: 0 };
+let save = { lessons: {}, steps: {}, songs: {}, days: {}, input: '', names: true, fingers: true, guide: true, tune: 0 };
 try { save = { ...save, ...JSON.parse(localStorage.getItem('little-grand') || '{}') }; } catch {}
 let cloud = null, cloudReady = false, cloudBusy = false, cloudDirty = false;
 const maxMerge = (a = {}, b = {}) => { const o = { ...a }; for (const k in b) o[k] = Math.max(o[k] || 0, +b[k] || 0); return o; };
@@ -9,7 +9,7 @@ function persist() { try { localStorage.setItem('little-grand', JSON.stringify(s
 async function pushCloud() {
   if (!cloudReady || cloudBusy || !cloudDirty) return;
   cloudBusy = true; cloudDirty = false;
-  try { await cloud.set({ lessons: save.lessons, songs: save.songs, days: save.days }); } catch { cloudDirty = true; }
+  try { await cloud.set({ lessons: save.lessons, steps: save.steps, songs: save.songs, days: save.days }); } catch { cloudDirty = true; }
   cloudBusy = false; if (cloudDirty) setTimeout(pushCloud, 15000);
 }
 async function openCloud() {
@@ -19,11 +19,15 @@ async function openCloud() {
     cloud = db.doc(`data/users/${await user.id()}/progress`);
     const got = await cloud.get(); if (got.metadata?.fromCache) { setTimeout(openCloud, 15000); return; }
     const d = got.exists ? got.data() : {};
-    for (const k of ['lessons', 'songs', 'days']) save[k] = maxMerge(d[k], save[k]);
+    for (const k of ['lessons', 'steps', 'songs', 'days']) save[k] = maxMerge(d[k], save[k]);
     cloudReady = true; persist(); renderHome();
   } catch { setTimeout(openCloud, 30000); }
 }
 const LESSONS = COURSE.flatMap(u => u.lessons), songOf = id => SONGS.find(s => s.id === id);
+// Each finished step is kept as "lesson-step": best stars. A finished lesson counts as having every step done.
+const stepDone = (l, i) => save.steps[`${l.id}-${i}`] || (save.lessons[l.id] ? 1 : 0);
+const markStep = (l, i, st) => { const k = `${l.id}-${i}`; save.steps[k] = Math.max(save.steps[k] || 0, st, 1); persist(); };
+const firstLeft = l => l.steps.findIndex((_, i) => !stepDone(l, i));
 const nextLesson = () => LESSONS.find(l => !save.lessons[l.id]) || LESSONS[LESSONS.length - 1];
 function streak() { let n = 0; const d = new Date(); const key = () => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; if (!save.days[key()]) d.setDate(d.getDate() - 1); while (save.days[key()]) { n++; d.setDate(d.getDate() - 1); } return n; }
 
@@ -44,13 +48,14 @@ const stars = n => `<span class="stars" role="img" aria-label="${n} of 3 stars">
 let level = 0;
 function renderHome() {
   const nx = nextLesson(), started = Object.keys(save.lessons).length;
-  $('#go').textContent = started ? 'Continue' : 'Start lesson 1';
-  $('#nextname').textContent = `Lesson ${LESSONS.indexOf(nx) + 1}: ${nx.title}`;
+  const at = Math.max(0, firstLeft(nx)), going = at > 0;
+  $('#go').textContent = started || going ? 'Continue' : 'Start lesson 1';
+  $('#nextname').textContent = `Lesson ${LESSONS.indexOf(nx) + 1}: ${nx.title}${going ? `, step ${at + 1} of ${nx.steps.length}` : ''}`;
   const s = streak(), mins = Math.round((save.days[today()] || 0) / 60);
   $('#stat').textContent = started || s ? `${s} day${s === 1 ? '' : 's'} in a row, ${mins} min today` : 'About five minutes, on a real piano or on the screen.';
   $('#units').innerHTML = COURSE.map(u => `<section class="unit"><header><h3>${u.name}</h3><p>${u.about}</p></header><ol>${u.lessons.map(l => {
-    const i = LESSONS.indexOf(l), st = save.lessons[l.id] || 0;
-    return `<li><button data-lesson="${l.id}" class="${l === nx ? 'next' : ''}"><b>${i + 1}</b><span>${l.title}</span>${st ? stars(st) : l === nx ? '<i>Up next</i>' : ''}</button></li>`;
+    const i = LESSONS.indexOf(l), st = save.lessons[l.id] || 0, n = l.steps.filter((_, i) => stepDone(l, i)).length;
+    return `<li><button data-lesson="${l.id}" class="${l === nx ? 'next' : ''}"><b>${i + 1}</b><span>${l.title}</span>${st ? stars(st) : n ? `<i>${n} of ${l.steps.length} steps</i>` : l === nx ? '<i>Up next</i>' : ''}</button></li>`;
   }).join('')}</ol></section>`).join('');
   $('#songs').innerHTML = SONGS.filter(s => !level || Math.min(4, s.level) === level).map(s => `<li><button data-song="${s.id}"><span><strong>${s.title}</strong><small>${s.by}</small></span><em>${['', 'First tunes', 'Easy', 'Medium', 'Harder', 'Challenge'][s.level]}</em>${stars(save.songs[s.id] || 0)}</button></li>`).join('');
   document.querySelectorAll('#levels button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.level === level));
@@ -210,14 +215,26 @@ function closePlayer() { P.on = false; P.run = P.demo = false; Sound.hush(); Mic
 
 // ---------- Lessons ----------
 let L = null;
-async function openLesson(id) { await askInput(); L = { l: LESSONS.find(x => x.id === id), i: 0, best: [] }; document.body.classList.add('busy'); step(); }
+const stepName = s => { if (!s.song) return s.h; const g = songOf(s.song); return g.title + (g.L ? { R: ', right hand', L: ', left hand', B: ', both hands' }[s.hands] || '' : ''); };
+const stepKind = s => (s.song ? 'Song' : s.ex ? 'Exercise' : 'Learn') + (s.timed ? ', in time' : '');
+function pickStep(id) { // the list of steps in one lesson
+  const l = LESSONS.find(x => x.id === id), at = firstLeft(l);
+  $('#stitle').textContent = `Lesson ${LESSONS.indexOf(l) + 1}: ${l.title}`;
+  $('#steplist').innerHTML = l.steps.map((s, i) => `<li><button data-of="${id}" data-step="${i}" class="${i === at ? 'next' : ''}"><b>${i + 1}</b><span>${stepName(s)}<small>${stepKind(s)}</small></span>${stepDone(l, i) ? (s.ex || s.song) && save.steps[`${id}-${i}`] ? stars(save.steps[`${id}-${i}`]) : '<i>Done</i>' : i === at ? `<i>${i ? 'Continue' : 'Start'}</i>` : ''}</button></li>`).join('');
+  if (!$('#steps').open) $('#steps').showModal();
+}
+async function openLesson(id, i) {
+  if ($('#steps').open) $('#steps').close();
+  await askInput(); const l = LESSONS.find(x => x.id === id);
+  L = { l, i: i ?? Math.max(0, firstLeft(l)) }; document.body.classList.add('busy'); step();
+}
 function step() {
-  const s = L.l.steps[L.i], n = LESSONS.indexOf(L.l) + 1; $('#dots').innerHTML = L.l.steps.map((_, i) => `<i class="${i < L.i ? 'done' : i === L.i ? 'at' : ''}"></i>`).join('');
+  const s = L.l.steps[L.i], n = LESSONS.indexOf(L.l) + 1; $('#dots').innerHTML = L.l.steps.map((s, i) => `<button data-of="${L.l.id}" data-step="${i}" class="${stepDone(L.l, i) ? 'done' : ''}" aria-label="Step ${i + 1}: ${stepName(s)}"${i === L.i ? ' aria-current="step"' : ''}><b>${i + 1}</b></button>`).join('');
   if ($('#result').open) $('#result').close();
   const last = L.i === L.l.steps.length - 1;
   if (!s.ex && !s.song) { P.on = false; Sound.hush(); return card(s, n); }
   const src = s.ex || songOf(s.song), hn = { R: ', right hand', L: ', left hand', B: ', both hands' }[s.hands] || '';
-  openPlayer(src, { hands: s.hands, timed: s.timed, title: s.ex ? s.h : src.title + hn, next: last ? 'Finish lesson' : 'Next', done: st => { L.best[L.i] = Math.max(L.best[L.i] || 0, st); if (s.song) save.songs[s.song] = Math.max(save.songs[s.song] || 0, s.hands === 'B' || !src.L ? st : Math.min(st, 1)); } });
+  openPlayer(src, { hands: s.hands, timed: s.timed, title: s.ex ? s.h : src.title + hn, next: last ? 'Finish lesson' : 'Next', done: st => { markStep(L.l, L.i, st); if (s.song) save.songs[s.song] = Math.max(save.songs[s.song] || 0, s.hands === 'B' || !src.L ? st : Math.min(st, 1)); } });
 }
 function card(s) {
   $('#player').hidden = false; $('#card').hidden = false; $('#ptitle').textContent = L.l.title; $('#ch').textContent = s.h; $('#cp').textContent = s.p;
@@ -231,9 +248,11 @@ function card(s) {
 }
 function advance() {
   if (!L) return closePlayer();
-  L.i++;
+  markStep(L.l, L.i, 1); L.i++;
   if (L.i >= L.l.steps.length) {
-    const b = L.best.filter(x => x != null), st = Math.max(1, Math.round(b.reduce((a, c) => a + c, 0) / (b.length || 1)));
+    const l = L.l, left = l.steps.filter((_, i) => !stepDone(l, i)).length;
+    if (left) { quit(); pickStep(l.id); toast(left === 1 ? 'One step left to finish this lesson.' : `${left} steps left to finish this lesson.`); return; }
+    const b = l.steps.map((s, i) => (s.ex || s.song) && save.steps[`${l.id}-${i}`]).filter(Boolean), st = Math.max(1, Math.round(b.reduce((a, c) => a + c, 0) / (b.length || 1)));
     save.lessons[L.l.id] = Math.max(save.lessons[L.l.id] || 0, st); const done = L.l.title; quit(); toast(`${done}: finished. Next up is ${nextLesson().title}.`); return;
   }
   step();
@@ -268,7 +287,7 @@ async function tuneUp() {
 // ---------- Buttons ----------
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
-  if (d.lesson) openLesson(d.lesson); else if (d.song) openSong(d.song); else if (d.level) { level = +d.level; renderHome(); } else if (d.drill) openDrill(d.drill);
+  if (d.step) openLesson(d.of, +d.step); else if (d.lesson) pickStep(d.lesson); else if (d.song) openSong(d.song); else if (d.level) { level = +d.level; renderHome(); } else if (d.drill) openDrill(d.drill);
   else if (d.h) { P.hands = d.h; reset(); } else if (d.close != null) b.closest('dialog').close();
 });
 $('#go').onclick = () => openLesson(nextLesson().id);
