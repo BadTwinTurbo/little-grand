@@ -88,7 +88,8 @@ dialog{border:0;border-radius:16px;background:var(--bg);color:var(--ink);padding
 <dialog id="tune"><h2>Can it hear you?</h2><p id="tunetext"></p><span class="meter"><i id="tunelvl"></i></span><div class="row"><button data-close class="main">Done</button></div></dialog>
 <div id="toast" role="status" hidden></div>
 <script>
-{
+// A function, not a bare { } block: Safari 16 loses names declared in a large block.
+(() => {
 const INSTALLED = true;
 // Clef, accidental and rest outlines from Noto Music (SIL Open Font License 1.1). 250 units = one staff space, y up.
 const GLYPHS = {
@@ -1002,5 +1003,5 @@ let hw = innerWidth; addEventListener('resize', () => { if (innerWidth !== hw) {
 document.querySelectorAll('nav a').forEach(a => a.onclick = e => { e.preventDefault(); $(a.getAttribute('href')).scrollIntoView(); });
 heroKeys(); renderHome(); openCloud(); if (INSTALLED) keepOffline();
 
-}
+})();
 </script></body></html>

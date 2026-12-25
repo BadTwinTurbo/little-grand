@@ -38,7 +38,8 @@
 <dialog id="tune"><h2>Can it hear you?</h2><p id="tunetext"></p><span class="meter"><i id="tunelvl"></i></span><div class="row"><button data-close class="main">Done</button></div></dialog>
 <div id="toast" role="status" hidden></div>
 <script>
-{
+// A function, not a bare { } block: Safari 16 loses names declared in a large block.
+(() => {
 /*JS*/
-}
+})();
 </script></body></html>
