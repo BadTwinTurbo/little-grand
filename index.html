@@ -580,7 +580,7 @@ class Judge {
 
 // ---------- Drawing the music ----------
 const PATHS = Object.fromEntries(Object.entries(GLYPHS).map(([k, d]) => [k, new Path2D(d)]));
-// a hidden element turns each colour variable into a plain colour for the canvas
+// a hidden element turns each color variable into a plain color for the canvas
 const probe = document.body.appendChild(document.createElement('i')); probe.hidden = true;
 const css = n => { probe.style.color = `var(${n})`; return getComputedStyle(probe).color; };
 function fitCanvas(cv) {
@@ -799,7 +799,9 @@ function toFive(o) {
   const up = (m, only) => Object.fromEntries(Object.entries(m || {}).map(([k, n]) => [k, only && !isPlay(k) ? n : [0, 2, 4, 5][n] ?? n]));
   return (o.v || 0) >= 2 ? o : { ...o, v: 2, lessons: up(o.lessons), songs: up(o.songs), steps: up(o.steps, true) };
 }
-save = toFive(save);
+// Tips saved by earlier versions used the British spelling.
+const spell = tips => Object.fromEntries(Object.entries(tips || {}).map(([k, v]) => [k, v.map(t => t.replace(/Practise/g, 'Practice'))]));
+save = toFive(save); save.tips = spell(save.tips);
 let cloud = null, cloudReady = false, cloudBusy = false, cloudDirty = false;
 const maxMerge = (a = {}, b = {}) => { const o = { ...a }; for (const k in b) o[k] = Math.max(o[k] || 0, +b[k] || 0); return o; };
 function persist() { try { localStorage.setItem('little-grand', JSON.stringify(save)); } catch {} cloudDirty = true; pushCloud(); }
@@ -815,7 +817,7 @@ async function openCloud() {
     if (!db || !user) return;
     cloud = db.doc(`data/users/${await user.id()}/progress`);
     const got = await cloud.get(); if (got.metadata?.fromCache) { setTimeout(openCloud, 15000); return; }
-    const d = got.exists ? toFive(got.data()) : {}; save.tips = { ...d.tips, ...save.tips };
+    const d = got.exists ? toFive(got.data()) : {}; save.tips = { ...spell(d.tips), ...save.tips };
     for (const k of ['lessons', 'steps', 'songs', 'days']) save[k] = maxMerge(d[k], save[k]);
     cloudReady = true; persist(); renderHome();
   } catch { setTimeout(openCloud, 30000); }
@@ -999,7 +1001,7 @@ function coach() { // up to three things to work on, most useful first
   if (!swamped && worst.length > 1 && (!mix.length || worst.length > mix.length)) out.push(`Bar ${worst[0]} was the hardest part, with ${worst.length} slips. Use the Bar buttons to go to it, and repeat just that bar slowly.`);
   if (P.hands === 'B') {
     const rate = h => { const t = notes.filter(n => n.it.hand === h).length; return t ? (P.log.filter(x => x.hand === h).length + missed.filter(n => n.it.hand === h).length) / t : 0; }, r = rate('R'), l = rate('L');
-    if (Math.max(r, l) > .08 && Math.max(r, l) > 1.6 * Math.min(r, l)) { const h = l > r ? 'L' : 'R'; out.push(`Your ${hand[h]} hand needs more time. Practise it by itself, then put both hands back together.`); }
+    if (Math.max(r, l) > .08 && Math.max(r, l) > 1.6 * Math.min(r, l)) { const h = l > r ? 'L' : 'R'; out.push(`Your ${hand[h]} hand needs more time. Practice it by itself, then put both hands back together.`); }
   }
   if (P.timed) {
     if (P.late.length > 5) { const a = P.late.reduce((x, y) => x + y, 0) / P.late.length; if (Math.abs(a) > .085) out.push(a > 0 ? 'You were often a little behind the beat. Look one note ahead, so your finger is ready before the click.' : 'You were often ahead of the beat. Count aloud with the clicks and hold long notes for their full length.'); }
@@ -1094,7 +1096,7 @@ function lessonEnd(l, st) { // stars, and what to work on from every step just p
   for (const x of all) {
     const li = el('li'), top = el('div', 'top'), tips = x.tips.filter(t => show.delete(t)); top.innerHTML = `<b>${x.i + 1}</b><span>${stepName(x.s)}<small>${stepKind(x.s)}</small></span>${stars(x.st)}`; li.append(top);
     for (const t of tips) li.append(el('p', '', t));
-    if (tips.length || !isRead(x.s) && x.st < 4) { const b = el('button', '', `Practise step ${x.i + 1}`); b.dataset.of = l.id; b.dataset.step = x.i; li.append(b); }
+    if (tips.length || !isRead(x.s) && x.st < 4) { const b = el('button', '', `Practice step ${x.i + 1}`); b.dataset.of = l.id; b.dataset.step = x.i; li.append(b); }
     ul.append(li);
   }
   $('#lnext').hidden = !more; $('#lnext').textContent = `Next: ${nx.title}`; $('#lnext').dataset.of = nx.id; $('#lnext').dataset.step = Math.max(0, firstLeft(nx));

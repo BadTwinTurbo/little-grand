@@ -10,7 +10,7 @@ In this repository: Settings, Pages, Source "Deploy from a branch", branch `main
 2. Tap Share, then Add to Home Screen.
 3. Open it once from the new icon while online. After that it works without internet.
 
-Sound is analysed on the iPad and never recorded or sent. Progress is stored only on the iPad, so deleting the app deletes it.
+Sound is analyzed on the iPad and never recorded or sent. Progress is stored only on the iPad, so deleting the app deletes it.
 
 ## Change it
 Edit `src/`, then run `sh build.sh`.

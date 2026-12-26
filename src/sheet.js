@@ -1,6 +1,6 @@
 // ---------- Drawing the music ----------
 const PATHS = Object.fromEntries(Object.entries(GLYPHS).map(([k, d]) => [k, new Path2D(d)]));
-// a hidden element turns each colour variable into a plain colour for the canvas
+// a hidden element turns each color variable into a plain color for the canvas
 const probe = document.body.appendChild(document.createElement('i')); probe.hidden = true;
 const css = n => { probe.style.color = `var(${n})`; return getComputedStyle(probe).color; };
 function fitCanvas(cv) {
