@@ -69,10 +69,13 @@ function drawSheet(cv, sc, o) {
           const i = it.notes.indexOf(n); c.fillText(n.label, x, base[h] + (h === 'R' && two ? 3.3 : 3.4) * sp - i * 1.05 * sp);
         }
       }
+      let crown = y(h, hi) - .5 * sp; // the top of everything drawn for this note
       if (it.kind !== 'w') {
         const sx = x + (up ? .62 : -.62) * sp, from = y(h, up ? lo : hi);
         let tip = y(h, up ? hi : lo) + (up ? -3.3 : 3.3) * sp;
         if (group) tip = up ? y(h, Math.max(...pool)) - 3 * sp : y(h, Math.min(...pool)) + 3 * sp;
+        if (two && h === 'L' && up) tip = Math.max(tip, base.L - 5.4 * sp); // keep clear of the right hand's letters
+        if (up) crown = tip;
         c.fillStyle = c.strokeStyle = color(it.notes[0]);
         c.fillRect(sx - .8, Math.min(from, tip), 1.6, Math.abs(tip - from));
         const flags = it.dur < .5 ? 2 : it.dur < 1 ? 1 : 0, dir = up ? 1 : -1;
@@ -90,10 +93,10 @@ function drawSheet(cv, sc, o) {
           c.quadraticCurveTo(sx + 1 * sp, fy + dir * 1.7 * sp, sx, fy + dir * 1 * sp); c.fill();
         }
       }
-      const fn = it.notes.length === 1 && it.notes[0].finger;
-      if (o.fingers && fn && sp > 7) {
-        c.fillStyle = col.soft; c.font = `600 ${Math.max(10, .95 * sp)}px ${col.font}`; c.textAlign = 'center';
-        c.fillText(fn, x, Math.min(base[h] - 5 * sp, y(h, hi) - (up ? 4 : 1.3) * sp));
+      const fn = [...it.notes].sort((a, b) => a.midi - b.midi).map(n => n.finger).filter(Boolean).join(' ');
+      if (o.fingers && fn && sp > 6) { // always right above its own note, clear of the stem, beam and staff
+        c.fillStyle = color(it.notes[0]); c.font = `800 ${Math.max(11, 1.2 * sp)}px ${col.font}`; c.textAlign = 'center';
+        c.fillText(fn, x, Math.min(base[h] - 4.5 * sp, crown - .45 * sp));
       }
       c.globalAlpha = 1;
     }

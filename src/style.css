@@ -3,7 +3,7 @@
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#170c0d;--ink:#fff3f1;--soft:#cdb3b1;--rule:#43292b;--pink:#3a1419;--paper:#1f1213;--staff:#836866;--now:#4a1a21;--hit:#4fd79a;--miss:#77595a;--right:#8db8ff;--left:#ffb066;--bad:#ff9aa4}}
 :root[data-theme=dark]{color-scheme:dark;--bg:#170c0d;--ink:#fff3f1;--soft:#cdb3b1;--rule:#43292b;--pink:#3a1419;--paper:#1f1213;--staff:#836866;--now:#4a1a21;--hit:#4fd79a;--miss:#77595a;--right:#8db8ff;--left:#ffb066;--bad:#ff9aa4}
 *{box-sizing:border-box;min-width:0}html{height:100%;scroll-behavior:smooth;-webkit-text-size-adjust:100%}[hidden]{display:none!important}
-body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:17px/1.5 'Rethink Sans',-apple-system,'Helvetica Neue',sans-serif;overflow-x:clip}
+body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:17px/1.5 'Round Digits','Rethink Sans',-apple-system,'Helvetica Neue',sans-serif;overflow-x:clip}
 body.busy{overflow:hidden}body.busy #home{display:none}
 h1,h2,h3,p{margin:0;text-wrap:balance}h1{font-size:clamp(40px,7.4vw,88px);line-height:1;font-weight:800;letter-spacing:-.03em}h2{font-size:clamp(28px,3.6vw,40px);line-height:1.05;font-weight:800;letter-spacing:-.02em}h3{font-size:23px;line-height:1.15;font-weight:800}
 button{font:inherit;font-weight:600;color:inherit;background:none;border:1.5px solid var(--rule);border-radius:10px;min-height:44px;padding:8px 16px;cursor:pointer;touch-action:manipulation;-webkit-user-select:none;user-select:none}

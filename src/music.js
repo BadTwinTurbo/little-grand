@@ -67,7 +67,7 @@ const SONGS = [
   { id: 'minuet', title: 'Minuet in G', by: 'Petzold, from Bach’s notebook', level: 4, bpm: 108, time: '3/4', sig: 1,
     R: 'D5q G4e A4 B4 C5 | D5q G4 G4 | E5 C5e D5 E5 F#5 | G5q G4 G4 | C5 D5e C5 B4 A4 | B4q C5e B4 A4 G4 | F#4q G4e A4 B4 G4 | A4h. | D5q G4e A4 B4 C5 | D5q G4 G4 | E5 C5e D5 E5 F#5 | G5q G4 G4 | C5 D5e C5 B4 A4 | B4q C5e B4 A4 G4 | A4q B4e A4 G4 F#4 | G4h.',
     L: 'G3h A3q | B3h. | C4 | B3 | A3 | G3 | D4q B3 G3 | D4 D3e C4 B3 A3 | B3h A3q | G3 B3 G3 | C4h. | B3q C4e B3 A3 G3 | A3h F#3q | G3h B3q | C4 D4 D3 | G3h G2q' },
-  { id: 'elise', title: 'Für Elise, opening', by: 'Beethoven', level: 5, bpm: 60, time: '3/8',
+  { id: 'elise', title: 'Für Elise, opening', by: 'Beethoven', level: 5, bpm: 60, time: '3/8', rf: '54 545243 1 124 5 124 5 1 54 545243 1 124 5 143 2', lf: '521 521 521 521 521 5',
     R: 'rq E5s D#5 | E5 D#5 E5 B4 D5 C5 | A4e rs C4 E4 A4 | B4e rs E4 G#4 B4 | C5e rs E4 E5 D#5 | E5 D#5 E5 B4 D5 C5 | A4e rs C4 E4 A4 | B4e rs E4 C5 B4 | A4q.',
     L: 'rq. | rq. | A2s E3 A3 re. | E2s E3 G#3 re. | A2s E3 A3 re. | rq. | A2s E3 A3 re. | E2s E3 G#3 re. | A2q.' },
 ];
@@ -240,8 +240,55 @@ function compile(src, strict = true) {
       } else g = null;
     }
   }
+  for (const h in sc.hands) fingerHand(sc.hands[h], h, src[h === 'R' ? 'rf' : 'lf']);
   sc.minDur = Math.min(...sc.items.filter(i => i.notes.length).map(i => i.dur));
   return sc;
+}
+// ---------- Fingering ----------
+// Every note gets a finger. Hand-set ones (five-finger positions, or an rf/lf list) are kept; the rest are chosen
+// by the least awkward path: comfortable stretches, few hand shifts, thumbs off black keys.
+// For fingers a < b of the right hand going up: [least possible, comfortable from, relaxed from, relaxed to, comfortable to, most possible] semitones.
+const REACH = { 12: [-5, -3, 1, 4, 8, 10], 13: [-4, -2, 3, 5, 10, 12], 14: [-3, -1, 5, 7, 12, 14], 15: [-1, 1, 7, 11, 13, 15], 23: [1, 1, 1, 2, 3, 5], 24: [1, 1, 3, 4, 5, 7], 25: [2, 2, 5, 6, 8, 10], 34: [1, 1, 1, 2, 2, 4], 35: [1, 1, 3, 4, 5, 7], 45: [1, 1, 1, 2, 3, 5] };
+const blackKey = m => [1, 3, 6, 8, 10].includes(Math.abs(m) % 12);
+function moveCost(p, a, q, b, free) { // from pitch p with finger a to pitch q with finger b; free: there was time to move
+  if (p === q) return a === b ? 0 : 6;
+  if (a === b) return free ? 5 : 11;
+  const lo = Math.min(a, b), hi = Math.max(a, b), d = a < b ? q - p : p - q, r = REACH[lo * 10 + hi];
+  let c = 0;
+  if (d < r[0] || d > r[5]) c += 14; else if (d < r[1] || d > r[4]) c += 7;
+  c += d < r[2] ? (r[2] - d) * (lo === 1 ? 1 : 2) : d > r[3] ? (d - r[3]) * (lo === 1 ? 1 : 2) : 0;
+  if (d < 0) c += 1.5 + (blackKey(a === 1 ? p : b === 1 ? q : 1) ? 2 : 0); // thumb passing under
+  if (lo === 3 && hi === 4 && blackKey(p) !== blackKey(q)) c += .5;
+  return free ? Math.min(c, 6) * .6 : c;
+}
+function fingerHand(items, hand, set) {
+  const side = hand === 'R' ? 1 : -1, list = items.filter(i => i.notes.length); let third = -1, wasLow = 0;
+  if (set) [...set.replace(/\s/g, '')].forEach((f, i) => { if (list[i]) list[i].notes[0].finger = +f; });
+  const runs = []; let run = null;
+  for (const it of list) {
+    if (it.notes.length === 1) { if (!run) runs.push(run = []); run.push(it); third = -1; continue; }
+    run = null; const ns = [...it.notes].sort((a, b) => (a.midi - b.midi) * side); // from the thumb side outward
+    if (ns.length >= 3) { const far = Math.abs(ns[ns.length - 1].midi - ns[ns.length - 2].midi) >= 5; ns.forEach((n, i) => n.finger = i === 0 ? 1 : i === ns.length - 1 ? 5 : far ? 2 : 3); continue; }
+    const gap = Math.abs(ns[1].midi - ns[0].midi);
+    if (gap > 4) { ns[0].finger = 1; ns[1].finger = gap > 6 ? 5 : 4; continue; }
+    const step = Math.sign((ns[0].midi - wasLow) * side); wasLow = ns[0].midi; // thirds in a row walk down the hand: 3-5, 2-4, 1-3
+    third = third < 0 ? 2 : (third + (step > 0 ? 1 : step < 0 ? 2 : 0)) % 3; ns[0].finger = third + 1; ns[1].finger = third + 3;
+  }
+  for (const r of runs) {
+    const best = r.map(() => []), from = r.map(() => []);
+    r.forEach((it, i) => {
+      const n = it.notes[0], free = i && it.beat - r[i - 1].beat - r[i - 1].dur > .4;
+      for (let f = 1; f <= 5; f++) {
+        if (n.finger && n.finger !== f) { best[i][f] = 1e9; continue; }
+        const own = (f === 1 && blackKey(n.midi) ? 3 : 0) + (f === 5 && blackKey(n.midi) ? 1 : 0) + (f === 4 ? .4 : 0);
+        if (!i) { best[0][f] = own; continue; }
+        let b = 1e12, w = 1; for (let g = 1; g <= 5; g++) { const c = best[i - 1][g] + moveCost(r[i - 1].notes[0].midi * side, g, n.midi * side, f, free); if (c < b) { b = c; w = g; } }
+        best[i][f] = b + own; from[i][f] = w;
+      }
+    });
+    let f = 1; const end = best[r.length - 1]; for (let g = 2; g <= 5; g++) if (end[g] < end[f]) f = g;
+    for (let i = r.length - 1; i >= 0; i--) { r[i].notes[0].finger = f; f = from[i][f]; }
+  }
 }
 // Events are what must be pressed at one moment, for the chosen hands.
 function eventsFor(sc, hands) {

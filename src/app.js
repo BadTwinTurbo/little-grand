@@ -425,4 +425,5 @@ const heroKeys = () => new Keys($('#hkeys'), 48, innerWidth < 620 ? 64 : innerWi
 let hw = innerWidth; addEventListener('resize', () => { if (innerWidth !== hw) { hw = innerWidth; heroKeys(); } });
 // Scroll without changing the address: iOS asks for the microphone again whenever the address changes.
 document.querySelectorAll('nav a').forEach(a => a.onclick = e => { e.preventDefault(); $(a.getAttribute('href')).scrollIntoView(); });
+document.fonts?.ready.then(() => { P.pic = null; }); document.fonts?.load?.("800 16px 'Round Digits'", '3').then(() => { P.pic = null; }).catch(() => {});
 heroKeys(); renderHome(); openCloud(); if (INSTALLED) keepOffline();

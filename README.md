@@ -15,4 +15,4 @@ Sound is analyzed on the iPad and never recorded or sent. Progress is stored onl
 ## Change it
 Edit `src/`, then run `sh build.sh`.
 
-Fonts: Rethink Sans and outlines from Noto Music, both under the SIL Open Font License (`fonts/`).
+Fonts: Rethink Sans, Nunito (numbers) and outlines from Noto Music, both under the SIL Open Font License (`fonts/`).
